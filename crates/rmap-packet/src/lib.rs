@@ -16,8 +16,7 @@ pub const TCP_SYN: u8 = 0x02;
 pub const TCP_RST: u8 = 0x04;
 pub const TCP_ACK: u8 = 0x10;
 
-/// Internet checksum (RFC 1071): one's complement of the one's complement
-/// sum of 16-bit words.
+/// Internet checksum (RFC 1071).
 pub fn checksum(data: &[u8]) -> u16 {
     let mut sum: u32 = 0;
     let mut chunks = data.chunks_exact(2);
@@ -294,7 +293,6 @@ mod tests {
 
     #[test]
     fn parse_round_trips_a_syn_ack() {
-        // Build a SYN/ACK the same way and parse it back.
         let mut pkt = syn_segment(
             Ipv4Addr::new(10, 0, 0, 1),
             22,
@@ -396,7 +394,6 @@ mod tests {
             ..base.clone()
         };
         assert!(rst.answers(100));
-        // A RST with a wrong ACK is not.
         let bad = TcpReply {
             flags: TCP_RST | TCP_ACK,
             ack: 5,

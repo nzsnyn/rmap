@@ -142,8 +142,6 @@ pub async fn syn_scan(
     Ok(results)
 }
 
-/// Send one probe (retrying once on silence) and turn the outcome into a
-/// result.
 /// A probe: the socket, the reply map, the port and its limits.
 struct Probe {
     sock: Arc<RawSock>,
@@ -155,6 +153,8 @@ struct Probe {
     limiter: Arc<tokio::sync::Semaphore>,
 }
 
+/// Send one probe (retrying once on silence) and turn the outcome into a
+/// result.
 async fn probe_with(p: &Probe, rx: &mut oneshot::Receiver<Answer>) -> ScanResult {
     // The same run-wide limiter the connect scan uses: without it every port
     // of a big scan would be in flight at once.
