@@ -62,7 +62,7 @@ rmap example.com -p 1-1024 --output-json out.json -q
 Example output:
 
 ```text
-Starting rmap 0.1.0
+Starting rmap 0.1.1
 
 rmap scan report for 127.0.0.1
 Host is up.
@@ -95,7 +95,7 @@ with a REASON column.
 ## JSON output
 
 ```json
-{"tool":"rmap","version":"0.1.0","results":[{"target":"127.0.0.1","protocol":"tcp","port":22,"state":"open","reason":"conn-accept"}]}
+{"tool":"rmap","version":"0.1.1","schema":1,"results":[{"target":"127.0.0.1","protocol":"tcp","port":22,"state":"open","reason":"conn-accept"}]}
 ```
 
 Every probed port that is not closed appears in `results`; `state` is one of

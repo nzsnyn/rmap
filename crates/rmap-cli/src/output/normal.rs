@@ -7,7 +7,7 @@ use crate::output::{group_by_target, open_count};
 /// Render results in nmap-like normal format:
 ///
 /// ```text
-/// Starting rmap 0.1.0
+/// Starting rmap 0.1.1
 /// Nmap-like output for host 127.0.0.1
 /// PORT   STATE SERVICE
 /// 22/tcp open  ssh
