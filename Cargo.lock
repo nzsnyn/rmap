@@ -337,6 +337,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rmap-packet"
+version = "0.1.2"
+dependencies = [
+ "rmap-core",
+]
+
+[[package]]
 name = "rmap-scan"
 version = "0.1.2"
 dependencies = [

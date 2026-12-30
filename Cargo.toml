@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/rmap-core",
     "crates/rmap-scan",
+    "crates/rmap-packet",
     "crates/rmap-cli",
 ]
 
@@ -19,6 +20,7 @@ categories = ["command-line-utilities", "network-programming"]
 [workspace.dependencies]
 rmap-core = { path = "crates/rmap-core", version = "0.1.2" }
 rmap-scan = { path = "crates/rmap-scan", version = "0.1.2" }
+rmap-packet = { path = "crates/rmap-packet", version = "0.1.2" }
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util"] }
 thiserror = "2"

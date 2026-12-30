@@ -1,0 +1,11 @@
+[package]
+name = "rmap-packet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "TCP/IP packet building and parsing for rmap's SYN scan"
+
+[dependencies]
+rmap-core = { path = "../rmap-core", version = "0.1.2" }
