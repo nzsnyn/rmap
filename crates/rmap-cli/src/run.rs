@@ -111,3 +111,35 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
         json,
     })
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cidr_is_expanded_and_duplicates_removed() {
+        let ipv4: TargetSpec = "10.0.0.0/30".parse().unwrap();
+        let one: TargetSpec = "10.0.0.1".parse().unwrap();
+        let hosts = resolve_targets(&[ipv4, one]).await.unwrap();
+        assert_eq!(
+            hosts,
+            vec![
+                "10.0.0.1".parse::<IpAddr>().unwrap(),
+                "10.0.0.2".parse::<IpAddr>().unwrap()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn huge_cidr_is_an_error() {
+        let t: TargetSpec = "2001:db8::/32".parse().unwrap();
+        let err = resolve_targets(&[t]).await.unwrap_err().to_string();
+        assert!(err.contains("too large to expand"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn cidr_over_the_host_cap_is_an_error() {
+        let t: TargetSpec = "10.0.0.0/8".parse().unwrap();
+        let err = resolve_targets(&[t]).await.unwrap_err().to_string();
+        assert!(err.contains("more than the 65536 limit"), "{err}");
+    }
+}
