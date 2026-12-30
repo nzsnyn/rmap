@@ -19,11 +19,12 @@ pub trait ScanOutput {
 #[derive(Debug, Clone, Copy)]
 pub struct NormalOutput {
     pub show_reason: bool,
+    pub show_all: bool,
 }
 
 impl ScanOutput for NormalOutput {
     fn render(&self, results: &[ScanResult]) -> String {
-        render_normal(results, self.show_reason)
+        render_normal(results, self.show_reason, self.show_all)
     }
 }
 

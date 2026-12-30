@@ -83,6 +83,7 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
 
     let normal = NormalOutput {
         show_reason: args.reason,
+        show_all: args.verbose || args.reason,
     }
     .render(&results);
     let json = to_json(&results);

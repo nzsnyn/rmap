@@ -14,7 +14,7 @@ use crate::output::{group_by_target, open_count};
 /// ...
 /// rmap done: 1 IP address (1 host up) scanned in 0.12 seconds
 /// ```
-pub fn render_normal(results: &[ScanResult], show_reason: bool) -> String {
+pub fn render_normal(results: &[ScanResult], show_reason: bool, show_all: bool) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "Starting rmap {}", env!("CARGO_PKG_VERSION"));
 
@@ -41,7 +41,10 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool) -> String {
         } else {
             let _ = writeln!(out, "{:<12} {:<12} SERVICE", "PORT", "STATE");
         }
-        for r in rows {
+        for r in &rows {
+            if r.state != PortState::Open && !show_all {
+                continue;
+            }
             let port = format!("{}/{}", r.port, r.protocol.as_str());
             let service = service_name(r.port);
             if show_reason {
@@ -57,6 +60,12 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool) -> String {
                 let _ = writeln!(out, "{:<12} {:<12} {}", port, r.state.as_str(), service);
             }
         }
+        if !show_all {
+            let shown: Vec<String> = hidden_summary(&rows);
+            if !shown.is_empty() {
+                let _ = writeln!(out, "Not shown: {}", shown.join(", "));
+            }
+        }
     }
 
     let hosts = group_by_target(results).len();
@@ -70,6 +79,32 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool) -> String {
         if open == 1 { "" } else { "s" }
     );
     out
+}
+
+/// One text like `389 filtered tcp ports (no-response)` per non-open
+/// state+reason, so the default output stays short without hiding counts.
+fn hidden_summary(rows: &[&ScanResult]) -> Vec<String> {
+    let mut groups: Vec<(PortState, Reason, &str, u32)> = Vec::new();
+    for r in rows.iter().filter(|r| r.state != PortState::Open) {
+        match groups
+            .iter_mut()
+            .find(|(s, reason, _, _)| *s == r.state && *reason == r.reason)
+        {
+            Some((_, _, _, n)) => *n += 1,
+            None => groups.push((r.state, r.reason, r.protocol.as_str(), 1)),
+        }
+    }
+    groups
+        .iter()
+        .map(|(state, reason, proto, n)| {
+            format!(
+                "{n} {} {proto} port{} ({})",
+                state.as_str(),
+                if *n == 1 { "" } else { "s" },
+                reason.as_str()
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -92,6 +127,7 @@ mod tests {
         let out = render_normal(
             &[result(22, PortState::Open), result(80, PortState::Open)],
             false,
+            false,
         );
         assert!(out.contains("22/tcp"));
         assert!(out.contains("ssh"));
@@ -101,7 +137,7 @@ mod tests {
 
     #[test]
     fn reason_column_is_optional() {
-        let out = render_normal(&[result(22, PortState::Open)], true);
+        let out = render_normal(&[result(22, PortState::Open)], true, true);
         assert!(out.contains("REASON"));
         assert!(out.contains("conn-accept"));
     }
@@ -110,8 +146,27 @@ mod tests {
     fn timeout_only_target_is_not_reported_up() {
         let mut r = result(80, PortState::Filtered);
         r.reason = Reason::NoResponse;
-        let out = render_normal(&[r], false);
+        let out = render_normal(&[r], false, false);
         assert!(out.contains("Host seems down."));
         assert!(!out.contains("Host is up."));
+    }
+
+    #[test]
+    fn non_open_rows_are_summarized_by_default() {
+        let mut filtered = result(81, PortState::Filtered);
+        filtered.reason = Reason::NoResponse;
+        let out = render_normal(&[result(22, PortState::Open), filtered], false, false);
+        assert!(out.contains("22/tcp"));
+        assert!(!out.contains("81/tcp"));
+        assert!(out.contains("Not shown: 1 filtered tcp port (no-response)"));
+    }
+
+    #[test]
+    fn reason_prints_every_row_instead_of_the_summary() {
+        let mut filtered = result(81, PortState::Filtered);
+        filtered.reason = Reason::NoResponse;
+        let out = render_normal(&[result(22, PortState::Open), filtered], true, true);
+        assert!(out.contains("81/tcp"));
+        assert!(!out.contains("Not shown:"));
     }
 }
