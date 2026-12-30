@@ -28,6 +28,12 @@ enum Answer {
 
 type Key = (IpAddr, u16);
 
+/// The raw socket, registered with the runtime where the platform has one.
+#[cfg(unix)]
+type RawSock = tokio::io::unix::AsyncFd<socket2::Socket>;
+#[cfg(not(unix))]
+type RawSock = socket2::Socket;
+
 /// How many times an unanswered probe is sent before giving up. A SYN
 /// dropped by congestion is otherwise reported as filtered.
 const ATTEMPTS: u32 = 2;
@@ -78,11 +84,15 @@ pub async fn syn_scan(
     // The reader must wake on readability instead of polling: a burst of
     // replies can overflow the queue between two polls, and a dropped reply
     // turns an open port into "filtered".
+    #[cfg(unix)]
     // SAFETY: the AsyncFd owns the socket and keeps it open for its whole
     // lifetime; nothing else closes its descriptor.
     let sock = Arc::new(unsafe {
         tokio::io::unix::AsyncFd::register_with_interest(sock, tokio::io::Interest::READABLE)?
     });
+    // Elsewhere (Windows) the socket is used directly and the reader polls.
+    #[cfg(not(unix))]
+    let sock = Arc::new(sock);
     let pending: Arc<Mutex<HashMap<Key, oneshot::Sender<Answer>>>> =
         Arc::new(Mutex::new(HashMap::with_capacity(ports.len())));
 
@@ -136,7 +146,7 @@ pub async fn syn_scan(
 /// result.
 /// A probe: the socket, the reply map, the port and its limits.
 struct Probe {
-    sock: Arc<tokio::io::unix::AsyncFd<socket2::Socket>>,
+    sock: Arc<RawSock>,
     pending: Arc<Mutex<HashMap<Key, oneshot::Sender<Answer>>>>,
     target: IpAddr,
     port: u16,
@@ -152,7 +162,7 @@ async fn probe_with(p: &Probe, rx: &mut oneshot::Receiver<Answer>) -> ScanResult
     let mut answered = None;
     let mut sent = true;
     for attempt in 0..ATTEMPTS {
-        if p.sock.get_ref().send(&p.packet).is_err() {
+        if send(&p.sock, &p.packet).is_err() {
             sent = false;
             break;
         }
@@ -206,7 +216,7 @@ fn seq_for(port: u16) -> u32 {
 }
 
 async fn read_replies(
-    sock: Arc<tokio::io::unix::AsyncFd<socket2::Socket>>,
+    sock: Arc<RawSock>,
     pending: Arc<Mutex<HashMap<Key, oneshot::Sender<Answer>>>>,
     local: IpAddr,
     target: IpAddr,
@@ -216,15 +226,9 @@ async fn read_replies(
     // ever read, and the kernel initializes those.
     let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 1500];
     loop {
-        // Wait until the socket is readable, then drain it completely.
-        let Ok(mut ready) = sock.readable().await else {
-            return;
-        };
-        let n = match ready.try_io(|inner| inner.get_ref().recv(&mut buf)) {
-            Ok(Ok(n)) => n,
-            // WouldBlock: another task drained it first.
-            Ok(Err(_)) => return,
-            Err(_) => continue,
+        let n = match recv_one(&sock, &mut buf).await {
+            Some(n) => n,
+            None => return,
         };
         // SAFETY: recv returned n, so the kernel wrote those bytes.
         let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n) };
@@ -264,7 +268,51 @@ async fn read_replies(
             // Answering a SYN/ACK with nothing would leave the target
             // retransmitting it, so finish the exchange with a RST.
             let rst = rst_segment(local, src_port, &reply, 0);
-            let _ = sock.get_ref().send(&rst);
+            let _ = send(&sock, &rst);
+        }
+    }
+}
+
+/// Send raw bytes through the socket, whatever its platform wrapper.
+fn send(sock: &RawSock, packet: &[u8]) -> io::Result<usize> {
+    #[cfg(unix)]
+    {
+        sock.get_ref().send(packet)
+    }
+    #[cfg(not(unix))]
+    {
+        sock.send(packet)
+    }
+}
+
+/// Receive one reply, or None when the socket fails.
+#[cfg(unix)]
+async fn recv_one(sock: &RawSock, buf: &mut [std::mem::MaybeUninit<u8>]) -> Option<usize> {
+    loop {
+        // Wait until the socket is readable, then drain it without ever
+        // missing a burst: polling would overflow the queue and drop replies.
+        let mut ready = sock.readable().await.ok()?;
+        match ready.try_io(|inner| inner.get_ref().recv(buf)) {
+            Ok(Ok(n)) => return Some(n),
+            // A read error ends the scan; WouldBlock just means another
+            // task drained the socket first.
+            Ok(Err(e)) if e.kind() == io::ErrorKind::WouldBlock => continue,
+            Ok(Err(_)) => return None,
+            Err(_) => continue,
+        }
+    }
+}
+
+/// Receive one reply, or None when the socket fails.
+#[cfg(not(unix))]
+async fn recv_one(sock: &RawSock, buf: &mut [std::mem::MaybeUninit<u8>]) -> Option<usize> {
+    loop {
+        match sock.recv(buf) {
+            Ok(n) => return Some(n),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            Err(_) => return None,
         }
     }
 }
