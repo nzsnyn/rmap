@@ -14,11 +14,12 @@ JSON output.
 
 | Feature | v0.1 | Notes |
 |---|---|---|
-| Target parsing (IP, CIDR, hostname) | done | CIDR is masked and expanded; network and broadcast addresses are skipped |
+| Target parsing (IP, CIDR, hostname) | done | CIDR is masked and expanded (up to 65536 hosts); network and broadcast addresses are skipped |
 | Port specs (`-p`, `--top-ports`, `-F`) | done | `-p 22,80,443,1000-2000` |
 | TCP connect scan (`-sT`, default) | done | No privileges needed, async and concurrent |
-| Normal output (`-o`), JSON (`--output-json`) | done | The JSON schema is versioned |
-| Closed ports on `-v`, `--reason` column | done | |
+| Normal output (`-o`), JSON (`--output-json`) | done | See [JSON output](#json-output) for the shape |
+| Every port on `-v`, `--reason` column | done | Without them only open ports are listed, plus a `Not shown:` summary |
+| Several addresses per hostname | done | All A/AAAA records are scanned, not just the first |
 | TCP SYN scan (raw sockets) | planned | |
 | UDP scan, host discovery | planned | |
 | Service/version detection (`-sV`) | planned | |
@@ -51,7 +52,7 @@ rmap 192.168.1.10 -p 22,80,443,8000-8100
 # Fast scan of a whole subnet
 rmap 192.168.1.0/24 -F
 
-# Verbose: show closed ports too, with the reason for each state
+# Verbose: show every port, with the reason for each state
 rmap scanme.nmap.org -p 22,80,443 -v --reason
 
 # Save JSON output
@@ -68,10 +69,39 @@ Host is up.
 PORT         STATE        SERVICE
 22/tcp       open         ssh
 80/tcp       open         http
-443/tcp      closed       https
+Not shown: 998 filtered tcp ports (no-response)
 
 rmap done: 1 IP address (1 host up) scanned, 2 open ports found
 ```
+
+By default only open ports are listed; everything else is summarized per
+state and reason. `-v` prints every port, and `--reason` prints every port
+with a REASON column.
+
+| Flag | Meaning |
+|---|---|
+| `-p, --ports <PORTS>` | Ports to scan: `22,80,443`, `1000-2000`, or a mix |
+| `--top-ports <N>` | The N most common ports (max 1000) |
+| `-F, --fast` | The 100 most common ports |
+| `-s, --connect-scan <TYPE>` | Scan type; `-sT` (connect) is the only one in v0.1 |
+| `--timeout <MS>` | Per-port timeout, default 1500 |
+| `--max-concurrency <N>` | In-flight probes for the whole run, default 512 |
+| `-v, --verbose` | Show every port, including closed and filtered |
+| `--reason` | Add a REASON column (shows every port, like `-v`) |
+| `-o, --output <FILE>` | Write the normal output to a file |
+| `--output-json <FILE>` | Write JSON to a file (alias `--oj`) |
+| `-q, --quiet` | Print nothing to stdout |
+
+## JSON output
+
+```json
+{"tool":"rmap","version":"0.1.0","results":[{"target":"127.0.0.1","protocol":"tcp","port":22,"state":"open","reason":"conn-accept"}]}
+```
+
+Every probed port that is not closed appears in `results`; `state` is one of
+`open`, `closed`, `filtered` and `reason` is one of `conn-accept`,
+`conn-refused`, `no-response`, `icmp-unreach`, `syn-ack`, `rst`, `arp-reply`,
+`local-error`.
 
 ## Library usage
 
