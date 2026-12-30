@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use rmap_core::{service_name, ScanResult};
+use rmap_core::{service_name, PortState, Reason, ScanResult};
 
 use crate::output::{group_by_target, open_count};
 
@@ -20,7 +20,19 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool) -> String {
 
     for (ip, rows) in group_by_target(results) {
         let _ = writeln!(out, "\nrmap scan report for {ip}");
-        let _ = writeln!(out, "Host is up.");
+        // A host that only timed out gave no evidence it is up.
+        let up = rows
+            .iter()
+            .any(|r| !(r.state == PortState::Filtered && r.reason == Reason::NoResponse));
+        let _ = writeln!(
+            out,
+            "{}",
+            if up {
+                "Host is up."
+            } else {
+                "Host seems down."
+            }
+        );
         if show_reason {
             let _ = writeln!(
                 out,
@@ -93,5 +105,14 @@ mod tests {
         let out = render_normal(&[result(22, PortState::Open)], true);
         assert!(out.contains("REASON"));
         assert!(out.contains("conn-accept"));
+    }
+
+    #[test]
+    fn timeout_only_target_is_not_reported_up() {
+        let mut r = result(80, PortState::Filtered);
+        r.reason = Reason::NoResponse;
+        let out = render_normal(&[r], false);
+        assert!(out.contains("Host seems down."));
+        assert!(!out.contains("Host is up."));
     }
 }
