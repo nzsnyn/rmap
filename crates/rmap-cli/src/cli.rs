@@ -64,6 +64,14 @@ pub struct Args {
     /// Do not print normal output to stdout.
     #[arg(short = 'q', long = "quiet")]
     pub quiet: bool,
+
+    /// Scan only IPv4 addresses.
+    #[arg(short = '4', conflicts_with = "ipv6")]
+    pub ipv4: bool,
+
+    /// Scan only IPv6 addresses.
+    #[arg(short = '6', conflicts_with = "ipv4")]
+    pub ipv6: bool,
 }
 
 impl Args {
@@ -126,6 +134,12 @@ mod tests {
     #[test]
     fn requires_a_target() {
         assert!(Args::try_parse_from(["rmap"]).is_err());
+    }
+
+    #[test]
+    fn address_family_flags_conflict() {
+        assert!(Args::try_parse_from(["rmap", "127.0.0.1", "-4", "-6"]).is_err());
+        assert!(parse(&["127.0.0.1", "-6"]).ipv6);
     }
 
     #[test]

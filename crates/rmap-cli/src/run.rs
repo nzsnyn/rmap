@@ -62,7 +62,15 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
             anyhow::bail!("unsupported scan type -s{other}: only -sT (connect) exists in v0.1")
         }
     }
-    let hosts = resolve_targets(&args.targets).await?;
+    let mut hosts = resolve_targets(&args.targets).await?;
+    if args.ipv4 {
+        hosts.retain(|h| h.is_ipv4());
+    } else if args.ipv6 {
+        hosts.retain(|h| h.is_ipv6());
+    }
+    if hosts.is_empty() {
+        anyhow::bail!("no addresses left after the address-family filter");
+    }
     let ports = args.resolved_ports();
 
     let mut results: Vec<ScanResult> = Vec::new();
