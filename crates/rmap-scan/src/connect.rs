@@ -9,15 +9,6 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
-/// Error type for scan setup failures (bad address, unreachable resolver...).
-#[derive(Debug, thiserror::Error)]
-pub enum ScanError {
-    #[error("invalid target address: {0}")]
-    InvalidTarget(String),
-    #[error("io error: {0}")]
-    Io(#[from] io::Error),
-}
-
 /// Configuration for one scan.
 #[derive(Debug, Clone)]
 pub struct ScanConfig {

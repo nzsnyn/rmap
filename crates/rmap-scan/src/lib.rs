@@ -21,4 +21,4 @@
 
 mod connect;
 
-pub use connect::{connect_scan, ConnectScanner, ScanConfig, ScanError};
+pub use connect::{connect_scan, ConnectScanner, ScanConfig};
