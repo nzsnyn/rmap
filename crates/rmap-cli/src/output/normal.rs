@@ -69,12 +69,18 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool, show_all: bool) 
     }
 
     let hosts = group_by_target(results).len();
+    let up = group_by_target(results)
+        .iter()
+        .filter(|(_, rows)| {
+            rows.iter()
+                .any(|r| !(r.state == PortState::Filtered && r.reason == Reason::NoResponse))
+        })
+        .count();
     let open = open_count(results);
     let _ = write!(
         out,
-        "\nrmap done: {hosts} IP address{} ({} host up) scanned, {} open port{} found",
+        "\nrmap done: {hosts} IP address{} ({up} host up) scanned, {} open port{} found",
         if hosts == 1 { "" } else { "es" },
-        hosts,
         open,
         if open == 1 { "" } else { "s" }
     );
@@ -133,6 +139,15 @@ mod tests {
         assert!(out.contains("ssh"));
         assert!(out.contains("80/tcp"));
         assert!(out.contains("2 open ports found"));
+    }
+
+    #[test]
+    fn summary_counts_only_hosts_with_evidence() {
+        let mut filtered = result(81, PortState::Filtered);
+        filtered.reason = Reason::NoResponse;
+        filtered.target = "10.0.0.9".parse().unwrap();
+        let out = render_normal(&[result(22, PortState::Open), filtered], false, false);
+        assert!(out.contains("2 IP addresses (1 host up) scanned"), "{out}");
     }
 
     #[test]
