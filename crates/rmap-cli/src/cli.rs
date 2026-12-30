@@ -47,7 +47,7 @@ pub struct Args {
     #[arg(short = 'v', long = "verbose")]
     pub verbose: bool,
 
-    /// Print the reason each port got its state.
+    /// Print the reason each port got its state (implies seeing closed ports).
     #[arg(long = "reason")]
     pub reason: bool,
 

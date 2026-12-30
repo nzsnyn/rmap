@@ -65,7 +65,7 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
         let config = ScanConfig::new(host, ports.clone())
             .with_timeout(args.timeout())
             .with_concurrency(args.concurrency)
-            .with_closed(args.verbose);
+            .with_closed(args.verbose || args.reason);
         tasks.spawn(async move { connect_scan(config).await });
     }
     while let Some(res) = tasks.join_next().await {
