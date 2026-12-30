@@ -27,7 +27,9 @@ pub async fn resolve_targets(targets: &[TargetSpec]) -> anyhow::Result<Vec<IpAdd
         match t {
             TargetSpec::Ip(ip) => out.push(*ip),
             TargetSpec::Cidr { .. } => {
-                let n = t.len().unwrap_or(u64::MAX);
+                let Some(n) = t.len() else {
+                    anyhow::bail!("target {t:?} is too large to expand; use a smaller block");
+                };
                 if n > MAX_HOSTS {
                     anyhow::bail!(
                         "target {t:?} expands to {n}+ hosts, more than the {MAX_HOSTS} limit; split it first"

@@ -52,9 +52,8 @@ impl TargetSpec {
                         return Box::new(std::iter::once(IpAddr::V6(*v6)));
                     }
                     if host_bits >= 64 {
-                        // Enormous block: yield the base address only; a real
-                        // scanner must walk the range itself.
-                        return Box::new(std::iter::once(IpAddr::V6(*v6)));
+                        // Too large to enumerate; callers must check len().
+                        return Box::new(std::iter::empty());
                     }
                     let size: u128 = 1u128 << host_bits;
                     let network = n & !(size - 1);
