@@ -6,6 +6,32 @@ renamed or removed.
 
 ## [Unreleased]
 
+## [0.1.2]
+
+### Fixed
+
+- Hostname labels are validated (`.example.com`, `example..com` and 64-char
+  labels are rejected instead of failing later in the resolver).
+- The summary counts only hosts that gave evidence as up.
+- `-p 0` says "port 0 is out of range (valid: 1-65535)" instead of naming
+  the maximum.
+- `-4`/`-6` filter targets before CIDR expansion and name the missing family.
+- Probes are capped by the file-descriptor limit (`RLIMIT_NOFILE`); with
+  `ulimit -n 8` a 400-port scan used to return 334 `local-error` rows.
+- One retry on a local connect error, so a blip is not reported as a state.
+- IPv6 CIDR `len()` no longer subtracts network/broadcast addresses, matching
+  what is actually scanned.
+
+### Added
+
+- Tests for target resolution (CIDR, the 65536-host cap, dedup) and for
+  IPv6 `len()`/`hosts()` agreement.
+
+### Changed
+
+- `--top-ports 0` is rejected; `ScanConfig::show_closed` is now
+  `keep_non_open`; the unused `PortSpec::all()` is gone.
+
 ## [0.1.1]
 
 ### Fixed
@@ -43,6 +69,7 @@ First release: TCP connect scan, CLI (`-p`, `-F`, `--top-ports`, `-v`,
 `--timeout`, `-o`, `--output-json`, `-q`), normal and JSON output, CI on
 Linux, macOS and Windows.
 
-[Unreleased]: https://github.com/nzsnyn/rmap/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/nzsnyn/rmap/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/nzsnyn/rmap/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/nzsnyn/rmap/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/nzsnyn/rmap/releases/tag/v0.1.0
