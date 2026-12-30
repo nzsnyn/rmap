@@ -72,6 +72,14 @@ pub async fn resolve_targets_family(
     Ok(out)
 }
 
+/// A free local TCP port, used as the source port of a SYN scan.
+fn ephemeral_port() -> anyhow::Result<u16> {
+    let sock = std::net::TcpListener::bind("0.0.0.0:0")?;
+    let port = sock.local_addr()?.port();
+    drop(sock);
+    Ok(port)
+}
+
 /// Read a target list: one target per line, `#` starts a comment.
 fn read_target_list(path: &std::path::Path) -> anyhow::Result<Vec<TargetSpec>> {
     let text = std::fs::read_to_string(path)
@@ -183,12 +191,13 @@ fn effective_concurrency(requested: usize) -> usize {
 
 /// Run the scan described by `args` and build its output.
 pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
-    match args.scan_type.as_deref() {
-        None | Some("T") => {}
+    let syn = match args.scan_type.as_deref() {
+        None | Some("T") => false,
+        Some("S") => true,
         Some(other) => {
-            anyhow::bail!("unsupported scan type -s{other}: only -sT (connect) exists in v0.1")
+            anyhow::bail!("unsupported scan type -s{other}: use -sT (connect) or -sS (SYN)")
         }
-    }
+    };
     let mut targets = args.targets.clone();
     if let Some(path) = &args.input_list {
         targets.extend(read_target_list(path)?);
@@ -218,18 +227,59 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
     let ports = args.resolved_ports();
     let concurrency = effective_concurrency(args.concurrency);
 
+    // A SYN scan needs a raw socket. Without one it falls back to a connect
+    // scan (as RustScan does) instead of failing the whole run.
+    let syn = syn && rmap_scan::syn_scan_available();
+    if args.scan_type.as_deref() == Some("S") && !syn {
+        eprintln!("warning: no raw socket (root or CAP_NET_RAW), running a connect scan");
+    }
+    // Two scans on one machine must not share a source port, or one would
+    // steal the other's replies.
+    let src_port = ephemeral_port()?;
+
     let mut results: Vec<ScanResult> = Vec::new();
     // One limiter for the whole run: hosts scan concurrently, but the total
     // number of in-flight probes never exceeds --max-concurrency.
     let limiter = std::sync::Arc::new(tokio::sync::Semaphore::new(concurrency));
     let mut tasks = tokio::task::JoinSet::new();
     for host in hosts {
-        let config = ScanConfig::new(host, ports.clone())
-            .with_timeout(args.timeout())
-            .with_concurrency(concurrency)
-            .with_closed(args.verbose || args.reason);
-        let limiter = limiter.clone();
-        tasks.spawn(async move { connect_scan_shared(config, limiter).await });
+        let ports = ports.clone();
+        if syn {
+            let timeout = args.timeout();
+            let limiter = limiter.clone();
+            tasks.spawn(async move {
+                match rmap_scan::syn_scan(
+                    host,
+                    &ports.iter().collect::<Vec<_>>(),
+                    timeout,
+                    src_port,
+                )
+                .await
+                {
+                    Ok(rows) => rows,
+                    Err(e) => {
+                        eprintln!("warning: SYN scan of {host} failed ({e}); connect scan instead");
+                        // The limiter is shared, so the fallback keeps the
+                        // run-wide concurrency limit.
+                        connect_scan_shared(
+                            ScanConfig::new(host, ports)
+                                .with_timeout(timeout)
+                                .with_concurrency(concurrency)
+                                .with_closed(false),
+                            limiter,
+                        )
+                        .await
+                    }
+                }
+            });
+        } else {
+            let config = ScanConfig::new(host, ports)
+                .with_timeout(args.timeout())
+                .with_concurrency(concurrency)
+                .with_closed(args.verbose || args.reason);
+            let limiter = limiter.clone();
+            tasks.spawn(async move { connect_scan_shared(config, limiter).await });
+        }
     }
     while let Some(res) = tasks.join_next().await {
         results.extend(res?);

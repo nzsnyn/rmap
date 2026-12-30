@@ -90,13 +90,25 @@ const NOT_LISTENING: &[&str] = &["closed", "filtered"];
 const NOT_LISTENING: &[&str] = &["closed"];
 
 #[test]
-fn unsupported_scan_type_is_rejected() {
+fn unknown_scan_type_is_rejected() {
     Command::cargo_bin("rmap")
         .unwrap()
-        .args(["-sS", "127.0.0.1", "-p", "22"])
+        .args(["-sU", "127.0.0.1", "-p", "22"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("unsupported scan type -sS"));
+        .stderr(predicate::str::contains("unsupported scan type"));
+}
+
+/// `-sS` runs (as a SYN scan, or a connect scan when raw sockets are not
+/// allowed) and still reports the port it scanned.
+#[test]
+fn syn_scan_flag_is_accepted() {
+    Command::cargo_bin("rmap")
+        .unwrap()
+        .args(["-sS", "127.0.0.1", "-p", "22", "--timeout", "500"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("22/tcp"));
 }
 
 #[test]

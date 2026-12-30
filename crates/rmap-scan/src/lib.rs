@@ -20,5 +20,7 @@
 //! ```
 
 mod connect;
+mod syn;
 
 pub use connect::{connect_scan, connect_scan_shared, ConnectScanner, ScanConfig};
+pub use syn::{syn_scan, syn_scan_available};

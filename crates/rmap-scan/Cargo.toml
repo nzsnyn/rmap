@@ -11,6 +11,8 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+socket2 = "0.6"
+rmap-packet = { path = "../rmap-packet", version = "0.1.2" }
 rmap-core.workspace = true
 tokio.workspace = true
 thiserror.workspace = true

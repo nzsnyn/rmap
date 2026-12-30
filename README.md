@@ -21,7 +21,7 @@ JSON output.
 | Target lists and exclusions (`-iL`, `--exclude`) | done | One target per line, `#` comments |
 | Every port on `-v`, `--reason` column | done | Without them only open ports are listed, plus a `Not shown:` summary |
 | Several addresses per hostname | done | All A/AAAA records are scanned, not just the first |
-| TCP SYN scan (raw sockets) | planned | |
+| TCP SYN scan (`-sS`, raw sockets) | done | IPv4; needs root or `CAP_NET_RAW`, falls back to a connect scan without it |
 | UDP scan, host discovery | planned | |
 | Service/version detection (`-sV`) | planned | |
 | OS detection (`-O`) | planned | |
@@ -64,6 +64,9 @@ rmap -iL targets.txt --exclude 192.168.1.0/24 -F
 
 # nmap-style XML
 rmap 127.0.0.1 -p 22,80 --oX out.xml -q
+
+# Half-open SYN scan (needs root or CAP_NET_RAW; falls back to -sT otherwise)
+sudo rmap 192.168.1.0/24 -sS -F
 ```
 
 Example output:

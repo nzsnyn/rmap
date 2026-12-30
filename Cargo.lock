@@ -348,6 +348,8 @@ name = "rmap-scan"
 version = "0.1.2"
 dependencies = [
  "rmap-core",
+ "rmap-packet",
+ "socket2",
  "thiserror",
  "tokio",
 ]

@@ -40,7 +40,7 @@ Sudah ada di v0.1.1 (lihat [CHANGELOG](../CHANGELOG.md)):
 Belum ada (dipindah ke milestone berikutnya):
 - Rentang IP dan file target (`-iL`), exclude (`--exclude`) → v0.2 (sudah ada)
 - Host discovery: ARP (LAN, root), ICMP echo, TCP SYN/ACK ping, UDP ping; `-sn`, `-Pn` → M2
-- TCP SYN scan (`-sS`) — raw socket, Linux → M1
+- TCP SYN scan (`-sS`) — raw socket, Linux → M1 (IPv4 sudah ada di v0.2)
 - UDP scan dasar (`-sU`) → M2
 - Timing: `-T0..5`, `--min-rate`, `--max-rate`, retries → M2
 - `-oX` (XML) sudah ada; `-oG` (grepable) → M2
@@ -120,7 +120,7 @@ rmap memakai **hybrid**: stateful untuk scan umum, sweep untuk rentang besar.
 
 ### 5.2 Reply matching
 - Tabel `(dst_ip, dst_port, src_port, seq/ack) → probe_id`.
-- Validasi seq/ack SYN-ACK terhadap probe yang dikirim.
+- Validasi seq/ack SYN-ACK terhadap probe yang dikirim. (Belum: v0.2 memakai satu port sumber per scan dan mencocokkan alamat+port.)
 - RST dari kernel: pakai `--defeat-rst-ratelimit` dan socket filter untuk membuang RST
   yang tidak relevan; jangan biarkan OS menjawab SYN-ACK kita dengan RST.
 - Sumber port acak (source port randomization) untuk menghindari fingerprint scanner.
@@ -236,7 +236,7 @@ rmap memakai **hybrid**: stateful untuk scan umum, sweep untuk rentang besar.
 | Milestone | Isi | Estimasi (part-time) |
 |---|---|---|
 | M0 | Workspace skeleton, CLI parsing, target/port parsing, connect scan, output normal, CI, README, design doc, lisensi | 1–2 minggu |
-| M1 | Raw SYN engine Linux (send/recv AF_PACKET), reply matcher, retransmisi, timing dasar, benchmark | 3–4 minggu |
+| M1 | Raw SYN engine, reply matcher, retransmisi, timing dasar, benchmark. Dasar IPv4 sudah ada di v0.2 (`-sS` lewat raw IP socket); sisa: AF_PACKET/BPF, retransmisi, IPv6 | 3–4 minggu |
 | M2 | Host discovery, UDP scan, XML/JSON output, parser nmap-services lengkap (tabel top-1000 sudah ada di M0) | 3–4 minggu |
 | M3 | `-sV` service detection (subset), TLS probes | 4–6 minggu |
 | M4 | `-O` OS detection + scoring | 3–5 minggu |
