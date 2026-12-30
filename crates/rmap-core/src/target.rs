@@ -120,13 +120,31 @@ impl FromStr for TargetSpec {
         if let Ok(ip) = s.parse::<IpAddr>() {
             return Ok(TargetSpec::Ip(ip));
         }
-        if s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
-        {
-            return Ok(TargetSpec::Hostname(s.to_string()));
+        if is_hostname(s) {
+            return Ok(TargetSpec::Hostname(s.trim_end_matches('.').to_string()));
         }
         Err(ParseError::InvalidTarget(s.to_string()))
     }
+}
+
+/// Whether `s` looks like a DNS hostname: dot-separated labels of letters,
+/// digits, `-` and `_`, each 1..=63 chars, not starting or ending with `-`,
+/// at most 253 chars in total. Underscores are allowed because service
+/// records (`_dmarc.example.com`) are commonly passed to scanners.
+fn is_hostname(s: &str) -> bool {
+    let s = s.trim_end_matches('.');
+    if s.is_empty() || s.len() > 253 {
+        return false;
+    }
+    s.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    })
 }
 
 #[cfg(test)]
@@ -203,5 +221,22 @@ mod tests {
     fn rejects_garbage() {
         assert!("hello world!".parse::<TargetSpec>().is_err());
         assert!("".parse::<TargetSpec>().is_err());
+        // Bad labels are rejected instead of reaching the resolver.
+        assert!(".example.com".parse::<TargetSpec>().is_err());
+        assert!("example..com".parse::<TargetSpec>().is_err());
+        assert!("-example.com".parse::<TargetSpec>().is_err());
+        assert!(format!("{}.com", "a".repeat(64))
+            .parse::<TargetSpec>()
+            .is_err());
+    }
+
+    #[test]
+    fn accepts_valid_hostnames() {
+        for name in ["example.com", "example.com.", "_dmarc.example.com", "a-b.c"] {
+            assert!(
+                matches!(name.parse::<TargetSpec>(), Ok(TargetSpec::Hostname(_))),
+                "{name} should be a hostname"
+            );
+        }
     }
 }
