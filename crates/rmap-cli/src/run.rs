@@ -58,12 +58,18 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
     let ports = args.resolved_ports();
 
     let mut results: Vec<ScanResult> = Vec::new();
+    // Hosts scan concurrently: a hostname with both an A and an AAAA record
+    // would otherwise wait for the full scan of the first address.
+    let mut tasks = tokio::task::JoinSet::new();
     for host in hosts {
         let config = ScanConfig::new(host, ports.clone())
             .with_timeout(args.timeout())
             .with_concurrency(args.concurrency)
             .with_closed(args.verbose);
-        results.extend(connect_scan(config).await);
+        tasks.spawn(async move { connect_scan(config).await });
+    }
+    while let Some(res) = tasks.join_next().await {
+        results.extend(res?);
     }
     results.sort_unstable_by_key(|r| (r.target, r.port));
 
