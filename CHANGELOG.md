@@ -6,18 +6,6 @@ renamed or removed.
 
 ## [Unreleased]
 
-### Added
-
-- `-4` / `-6` to scan only IPv4 or only IPv6 addresses.
-- `schema` field in the JSON report.
-- `scripts/update-services.py` to regenerate the top-1000 port table.
-
-### Changed
-
-- Default output lists only open ports and summarizes the rest
-  (`Not shown: 98 filtered tcp ports (no-response)`); `-v` and `--reason`
-  print every port.
-
 ## [0.1.1]
 
 ### Fixed
@@ -35,12 +23,18 @@ renamed or removed.
 
 ### Added
 
+- `-4` / `-6` to scan only IPv4 or only IPv6 addresses.
+- `schema` field in the JSON report.
+- `scripts/update-services.py` to regenerate the top-1000 port table.
 - `-sT` as the explicit connect scan type; other `-s` types are rejected
   with a clear message.
 - Test for every state/reason string.
 
 ### Changed
 
+- Default output lists only open ports and summarizes the rest
+  (`Not shown: 98 filtered tcp ports (no-response)`); `-v` and `--reason`
+  print every port.
 - README rewritten without the disclaimer block and without emoji.
 
 ## [0.1.0]
