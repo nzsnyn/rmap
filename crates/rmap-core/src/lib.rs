@@ -19,9 +19,11 @@
 pub mod error;
 pub mod port;
 pub mod scan;
+pub mod services;
 pub mod target;
 
 pub use error::ParseError;
 pub use port::PortSpec;
 pub use scan::{PortState, Protocol, Reason, ScanResult};
+pub use services::{service_name, TOP_TCP_PORTS};
 pub use target::TargetSpec;

@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use rmap_core::ScanResult;
+use rmap_core::{service_name, ScanResult};
 
 use crate::output::{group_by_target, open_count};
 
@@ -61,57 +61,6 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool) -> String {
     out
 }
 
-/// Minimal built-in service name guess for well-known ports.
-/// A real `nmap-services` database lands in a later version.
-pub fn service_name(port: u16) -> &'static str {
-    match port {
-        21 => "ftp",
-        22 => "ssh",
-        23 => "telnet",
-        25 => "smtp",
-        53 => "domain",
-        80 => "http",
-        110 => "pop3",
-        111 => "rpcbind",
-        123 => "ntp",
-        135 => "msrpc",
-        139 => "netbios-ssn",
-        143 => "imap",
-        161 => "snmp",
-        389 => "ldap",
-        443 => "https",
-        445 => "microsoft-ds",
-        465 => "smtps",
-        514 => "syslog",
-        587 => "submission",
-        631 => "ipp",
-        993 => "imaps",
-        995 => "pop3s",
-        1080 => "socks",
-        1433 => "ms-sql-s",
-        1521 => "oracle",
-        2049 => "nfs",
-        2375 => "docker",
-        3000 => "ppp",
-        3306 => "mysql",
-        3389 => "ms-wbt-server",
-        5432 => "postgresql",
-        5672 => "amqp",
-        5900 => "vnc",
-        6379 => "redis",
-        6443 => "kubernetes",
-        8000 => "http-alt",
-        8080 => "http-proxy",
-        8443 => "https-alt",
-        9000 => "cslistener",
-        9092 => "kafka",
-        9200 => "elasticsearch",
-        11211 => "memcache",
-        27017 => "mongodb",
-        _ => "unknown",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,12 +93,5 @@ mod tests {
         let out = render_normal(&[result(22, PortState::Open)], true);
         assert!(out.contains("REASON"));
         assert!(out.contains("conn-accept"));
-    }
-
-    #[test]
-    fn service_table_has_common_names() {
-        assert_eq!(service_name(80), "http");
-        assert_eq!(service_name(443), "https");
-        assert_eq!(service_name(54321), "unknown");
     }
 }

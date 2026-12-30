@@ -37,13 +37,14 @@ impl PortSpec {
         }
     }
 
-    /// The nmap "top 1000 ports" is just the full range in this MVP; the
-    /// real list lives in `nmap-services` and arrives in a later version.
+    /// The N most common TCP ports, from the `nmap-services` table.
     pub fn top(n: u16) -> Self {
-        let n = n.clamp(1, 65535);
-        PortSpec {
-            ranges: vec![(1, n)],
-        }
+        let n = usize::from(n).min(crate::services::TOP_TCP_PORTS.len());
+        PortSpec::from_ranges(
+            crate::services::TOP_TCP_PORTS[..n]
+                .iter()
+                .map(|(p, _)| (*p, *p)),
+        )
     }
 
     /// Iterate every port in the spec, ascending, without duplicates.
@@ -114,6 +115,25 @@ fn parse_port(s: &str) -> Result<u16, ParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top_ports_are_the_common_ones() {
+        let p = PortSpec::top(100);
+        assert_eq!(p.count(), 100);
+        // 443 is a common port and must be in the fast set; port 1 is not.
+        assert!(p.iter().any(|port| port == 443));
+        assert!(!p.iter().any(|port| port == 1000));
+    }
+
+    #[test]
+    fn top_ports_are_sorted_and_capped() {
+        let p = PortSpec::top(5);
+        let ports: Vec<u16> = p.iter().collect();
+        assert_eq!(ports.len(), 5);
+        assert!(ports.windows(2).all(|w| w[0] < w[1]));
+        // More than the table holds is capped, not a panic.
+        assert_eq!(PortSpec::top(65535).count(), 1000);
+    }
 
     #[test]
     fn single_port() {
