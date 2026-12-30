@@ -106,7 +106,7 @@ fn parse_port(s: &str) -> Result<u16, ParseError> {
         .parse()
         .map_err(|_| ParseError::InvalidPort(s.to_string()))?;
     if n == 0 || n > u32::from(u16::MAX) {
-        return Err(ParseError::PortOutOfRange(u16::MAX));
+        return Err(ParseError::PortOutOfRange(n));
     }
     Ok(n as u16)
 }
