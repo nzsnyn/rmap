@@ -21,13 +21,10 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool, show_all: bool) 
     let groups = group_by_target(results);
     for (ip, rows) in &groups {
         let _ = writeln!(out, "\nrmap scan report for {ip}");
-        let up = rows
-            .iter()
-            .any(|r| !(r.state == PortState::Filtered && r.reason == Reason::NoResponse));
         let _ = writeln!(
             out,
             "{}",
-            if up {
+            if host_is_up(rows) {
                 "Host is up."
             } else {
                 "Host seems down."
@@ -62,21 +59,15 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool, show_all: bool) 
             }
         }
         if !show_all {
-            let shown: Vec<String> = hidden_summary(rows);
-            if !shown.is_empty() {
-                let _ = writeln!(out, "Not shown: {}", shown.join(", "));
+            let hidden = hidden_summary(rows);
+            if !hidden.is_empty() {
+                let _ = writeln!(out, "Not shown: {}", hidden.join(", "));
             }
         }
     }
 
     let hosts = groups.len();
-    let up = groups
-        .iter()
-        .filter(|(_, rows)| {
-            rows.iter()
-                .any(|r| !(r.state == PortState::Filtered && r.reason == Reason::NoResponse))
-        })
-        .count();
+    let up = groups.iter().filter(|(_, rows)| host_is_up(rows)).count();
     let open = open_count(results);
     let _ = write!(
         out,
@@ -86,6 +77,13 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool, show_all: bool) 
         if open == 1 { "" } else { "s" }
     );
     out
+}
+
+/// Whether the host gave any evidence of life: a timeout on every port is
+/// not evidence, anything else (accept, refusal, reset) is.
+fn host_is_up(rows: &[&ScanResult]) -> bool {
+    rows.iter()
+        .any(|r| !(r.state == PortState::Filtered && r.reason == Reason::NoResponse))
 }
 
 /// One text like `389 filtered tcp ports (no-response)` per non-open
@@ -98,20 +96,21 @@ fn hidden_summary(rows: &[&ScanResult]) -> Vec<String> {
             .entry((r.state, r.reason, r.protocol.as_str()))
             .or_insert(0) += 1;
     }
-    let mut groups: Vec<_> = counts.into_iter().collect();
-    // Stable output: most ports first, then by name.
-    groups.sort_by(|a, b| b.1.cmp(&a.1).then(a.0 .0.as_str().cmp(b.0 .0.as_str())));
-    groups
-        .iter()
+    let mut lines: Vec<(u32, String)> = counts
+        .into_iter()
         .map(|((state, reason, proto), n)| {
-            format!(
+            let line = format!(
                 "{n} {} {proto} port{} ({})",
                 state.as_str(),
-                if *n == 1 { "" } else { "s" },
+                if n == 1 { "" } else { "s" },
                 reason.as_str()
-            )
+            );
+            (n, line)
         })
-        .collect()
+        .collect();
+    // Stable output: most ports first, then alphabetically.
+    lines.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    lines.into_iter().map(|(_, line)| line).collect()
 }
 
 #[cfg(test)]

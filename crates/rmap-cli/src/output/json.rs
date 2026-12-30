@@ -19,7 +19,8 @@ pub fn to_json(results: &[ScanResult]) -> String {
         schema: SCHEMA_VERSION,
         results,
     };
-    serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{\"results\":[]}".to_string())
+    // ScanResult only holds plain data, so this cannot fail.
+    serde_json::to_string_pretty(&report).expect("serializing a scan report cannot fail")
 }
 
 #[cfg(test)]

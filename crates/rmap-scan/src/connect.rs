@@ -16,7 +16,7 @@ pub struct ScanConfig {
     pub ports: PortSpec,
     pub timeout: Duration,
     pub concurrency: usize,
-    /// Keep non-open results (closed and filtered) instead of dropping them.
+    /// Keep closed results too (filtered ones are always kept).
     pub keep_non_open: bool,
 }
 

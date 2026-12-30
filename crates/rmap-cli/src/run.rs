@@ -40,7 +40,10 @@ pub async fn resolve_targets_family(
         match t {
             TargetSpec::Ip(ip) if keep(ip) => out.push(*ip),
             TargetSpec::Ip(_) => {}
-            TargetSpec::Cidr { .. } => {
+            TargetSpec::Cidr { base, .. } => {
+                if !keep(base) {
+                    continue;
+                }
                 let Some(n) = t.len() else {
                     anyhow::bail!("target {t:?} is too large to expand; use a smaller block");
                 };
@@ -84,8 +87,7 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
         None
     };
     let hosts = resolve_targets_family(&args.targets, family).await?;
-    if family.is_some() {
-        let want_v4 = args.ipv4;
+    if let Some(want_v4) = family {
         if hosts.is_empty() {
             anyhow::bail!(
                 "no {} addresses in the targets ({} was given)",
