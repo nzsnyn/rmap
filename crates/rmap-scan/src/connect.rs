@@ -74,57 +74,40 @@ impl ConnectScanner {
         let target = self.config.target;
         let timeout_dur = self.config.timeout;
         let show_closed = self.config.show_closed;
+        // The semaphore is the only limit on in-flight probes: a permit is
+        // taken before each task is spawned.
         let sem = Arc::new(Semaphore::new(self.config.concurrency));
         let mut tasks: JoinSet<ScanResult> = JoinSet::new();
-
-        // Probe in small waves so a /0 range does not enqueue 65k tasks at once.
-        const WAVE: usize = 4096;
         let mut results = Vec::with_capacity(self.config.ports.count() as usize);
-        let mut wave: Vec<u16> = Vec::with_capacity(WAVE);
 
         for port in self.config.ports.iter() {
-            wave.push(port);
-            if wave.len() == WAVE {
-                Self::run_wave(&mut tasks, &sem, target, &wave, timeout_dur).await;
-                while let Some(res) = tasks.join_next().await {
-                    if let Ok(r) = res {
-                        if show_closed || r.state != PortState::Closed {
-                            results.push(r);
-                        }
-                    }
-                }
-                wave.clear();
-            }
-        }
-        if !wave.is_empty() {
-            Self::run_wave(&mut tasks, &sem, target, &wave, timeout_dur).await;
-            while let Some(res) = tasks.join_next().await {
-                if let Ok(r) = res {
-                    if show_closed || r.state != PortState::Closed {
-                        results.push(r);
-                    }
-                }
-            }
-        }
-
-        results.sort_unstable_by_key(|r| r.port);
-        results
-    }
-
-    async fn run_wave(
-        tasks: &mut JoinSet<ScanResult>,
-        sem: &Arc<Semaphore>,
-        target: IpAddr,
-        ports: &[u16],
-        timeout_dur: Duration,
-    ) {
-        for &port in ports {
             let permit = sem.clone().acquire_owned().await;
             let Ok(permit) = permit else { break };
             tasks.spawn(async move {
                 let _permit = permit;
                 probe(target, port, timeout_dur).await
             });
+            if tasks.len() >= 4096 {
+                Self::drain(&mut tasks, show_closed, &mut results).await;
+            }
+        }
+        Self::drain(&mut tasks, show_closed, &mut results).await;
+
+        results.sort_unstable_by_key(|r| r.port);
+        results
+    }
+
+    async fn drain(
+        tasks: &mut JoinSet<ScanResult>,
+        show_closed: bool,
+        results: &mut Vec<ScanResult>,
+    ) {
+        while let Some(res) = tasks.join_next().await {
+            if let Ok(r) = res {
+                if show_closed || r.state != PortState::Closed {
+                    results.push(r);
+                }
+            }
         }
     }
 }
