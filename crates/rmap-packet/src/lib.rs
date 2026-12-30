@@ -33,12 +33,13 @@ pub fn checksum(data: &[u8]) -> u16 {
     !(sum as u16)
 }
 
-fn tcp_header(src_port: u16, dst_port: u16, seq: u32, flags: u8) -> Vec<u8> {
+fn tcp_header(src_port: u16, dst_port: u16, seq: u32, ack: u32, flags: u8) -> Vec<u8> {
     let mut tcp = vec![0u8; TCP_HEADER_LEN];
     tcp[0..2].copy_from_slice(&src_port.to_be_bytes());
     tcp[2..4].copy_from_slice(&dst_port.to_be_bytes());
     tcp[4..8].copy_from_slice(&seq.to_be_bytes());
-    // ack and data offset (5 words) share one byte
+    tcp[8..12].copy_from_slice(&ack.to_be_bytes());
+    // data offset: 5 words, no options
     tcp[12] = 5 << 4;
     tcp[13] = flags;
     // A typical window; the scan never reads the value.
@@ -46,21 +47,14 @@ fn tcp_header(src_port: u16, dst_port: u16, seq: u32, flags: u8) -> Vec<u8> {
     tcp
 }
 
-/// Build an IPv4 + TCP SYN segment from `src` to `dst:port`.
-pub fn syn_segment(
-    src: Ipv4Addr,
-    src_port: u16,
-    dst: Ipv4Addr,
-    dst_port: u16,
-    seq: u32,
-) -> Vec<u8> {
-    let mut tcp = tcp_header(src_port, dst_port, seq, TCP_SYN);
+/// Wrap a TCP segment in an IPv4 header with both checksums filled in.
+fn ipv4_packet(src: Ipv4Addr, dst: Ipv4Addr, mut tcp: Vec<u8>) -> Vec<u8> {
     let tcp_sum = tcp_checksum(src, dst, &tcp);
     tcp[16..18].copy_from_slice(&tcp_sum.to_be_bytes());
 
     let mut ip = vec![0u8; IPV4_HEADER_LEN];
     ip[0] = 0x45;
-    ip[2..4].copy_from_slice(&((IPV4_HEADER_LEN + TCP_HEADER_LEN) as u16).to_be_bytes());
+    ip[2..4].copy_from_slice(&((IPV4_HEADER_LEN + tcp.len()) as u16).to_be_bytes());
     ip[8] = 64; // ttl
     ip[9] = IPPROTO_TCP;
     ip[12..16].copy_from_slice(&src.octets());
@@ -72,6 +66,35 @@ pub fn syn_segment(
     ip
 }
 
+/// Wrap a TCP segment in an IPv6 header with the TCP checksum filled in.
+fn ipv6_packet(src: Ipv6Addr, dst: Ipv6Addr, mut tcp: Vec<u8>) -> Vec<u8> {
+    let tcp_sum = tcp_checksum_v6(src, dst, &tcp);
+    tcp[16..18].copy_from_slice(&tcp_sum.to_be_bytes());
+
+    let mut ip = vec![0u8; IPV6_HEADER_LEN];
+    ip[0] = 0x60;
+    // payload length: the TCP segment
+    ip[4..6].copy_from_slice(&(tcp.len() as u16).to_be_bytes());
+    ip[6] = IPPROTO_TCP;
+    ip[7] = 64; // hop limit
+    ip[8..24].copy_from_slice(&src.octets());
+    ip[24..40].copy_from_slice(&dst.octets());
+
+    ip.extend_from_slice(&tcp);
+    ip
+}
+
+/// Build an IPv4 + TCP SYN segment from `src` to `dst:port`.
+pub fn syn_segment(
+    src: Ipv4Addr,
+    src_port: u16,
+    dst: Ipv4Addr,
+    dst_port: u16,
+    seq: u32,
+) -> Vec<u8> {
+    ipv4_packet(src, dst, tcp_header(src_port, dst_port, seq, 0, TCP_SYN))
+}
+
 /// Build an IPv6 + TCP SYN segment from `src` to `dst:port`.
 pub fn syn_segment_v6(
     src: Ipv6Addr,
@@ -80,21 +103,25 @@ pub fn syn_segment_v6(
     dst_port: u16,
     seq: u32,
 ) -> Vec<u8> {
-    let mut tcp = tcp_header(src_port, dst_port, seq, TCP_SYN);
-    let tcp_sum = tcp_checksum_v6(src, dst, &tcp);
-    tcp[16..18].copy_from_slice(&tcp_sum.to_be_bytes());
+    ipv6_packet(src, dst, tcp_header(src_port, dst_port, seq, 0, TCP_SYN))
+}
 
-    let mut ip = vec![0u8; IPV6_HEADER_LEN];
-    ip[0] = 0x60;
-    // payload length: the TCP segment
-    ip[4..6].copy_from_slice(&(TCP_HEADER_LEN as u16).to_be_bytes());
-    ip[6] = IPPROTO_TCP;
-    ip[7] = 64; // hop limit
-    ip[8..24].copy_from_slice(&src.octets());
-    ip[24..40].copy_from_slice(&dst.octets());
-
-    ip.extend_from_slice(&tcp);
-    ip
+/// Build the RST/ACK that closes a half-open connection: sent from us to the
+/// host that answered our SYN, acknowledging its sequence number.
+pub fn rst_segment(src: IpAddr, src_port: u16, reply: &TcpReply, seq: u32) -> Vec<u8> {
+    let tcp = tcp_header(
+        src_port,
+        reply.src_port,
+        seq,
+        reply.seq.wrapping_add(1),
+        TCP_RST | TCP_ACK,
+    );
+    match (src, reply.src) {
+        (IpAddr::V4(a), IpAddr::V4(b)) => ipv4_packet(a, b, tcp),
+        (IpAddr::V6(a), IpAddr::V6(b)) => ipv6_packet(a, b, tcp),
+        // A scan probes one family, so the source matches the target.
+        _ => unreachable!("source and target have the same family"),
+    }
 }
 
 /// TCP checksum over the IPv4 pseudo-header plus the segment.
@@ -127,8 +154,9 @@ pub struct TcpReply {
     pub src: IpAddr,
     pub src_port: u16,
     pub dst_port: u16,
-    pub flags: u8,
+    pub seq: u32,
     pub ack: u32,
+    pub flags: u8,
 }
 
 impl TcpReply {
@@ -155,6 +183,23 @@ impl TcpReply {
         }
         false
     }
+}
+
+/// Parse a bare TCP segment (no IP header), as IPv6 raw sockets deliver
+/// them. `src` is the address the segment came from, which the caller knows
+/// because one scan probes one target.
+pub fn parse_tcp_segment(tcp: &[u8], src: IpAddr) -> Option<TcpReply> {
+    if tcp.len() < TCP_HEADER_LEN {
+        return None;
+    }
+    Some(TcpReply {
+        src,
+        src_port: u16::from_be_bytes([tcp[0], tcp[1]]),
+        dst_port: u16::from_be_bytes([tcp[2], tcp[3]]),
+        seq: u32::from_be_bytes([tcp[4], tcp[5], tcp[6], tcp[7]]),
+        ack: u32::from_be_bytes([tcp[8], tcp[9], tcp[10], tcp[11]]),
+        flags: tcp[13],
+    })
 }
 
 /// Parse an IPv4 or IPv6 TCP packet (the payload of a raw socket). Returns
@@ -189,6 +234,7 @@ pub fn parse_tcp_reply(buf: &[u8]) -> Option<TcpReply> {
         src,
         src_port: u16::from_be_bytes([tcp[0], tcp[1]]),
         dst_port: u16::from_be_bytes([tcp[2], tcp[3]]),
+        seq: u32::from_be_bytes([tcp[4], tcp[5], tcp[6], tcp[7]]),
         ack: u32::from_be_bytes([tcp[8], tcp[9], tcp[10], tcp[11]]),
         flags: tcp[13],
     })
@@ -313,13 +359,33 @@ mod tests {
     }
 
     #[test]
+    fn parse_tcp_segment_reads_a_bare_segment() {
+        // IPv6 raw sockets deliver only the TCP segment.
+        let pkt = syn_segment_v6(
+            "2001:db8::1".parse().unwrap(),
+            443,
+            "2001:db8::2".parse().unwrap(),
+            40000,
+            7,
+        );
+        let tcp = &pkt[IPV6_HEADER_LEN..];
+        let reply = parse_tcp_segment(tcp, "2001:db8::1".parse().unwrap()).unwrap();
+        assert_eq!(reply.src_port, 443);
+        assert_eq!(reply.dst_port, 40000);
+        assert_eq!(reply.seq, 7);
+        assert_eq!(reply.flags, TCP_SYN);
+        assert!(parse_tcp_segment(&tcp[..10], "2001:db8::1".parse().unwrap()).is_none());
+    }
+
+    #[test]
     fn answers_checks_the_acknowledgement() {
         let base = TcpReply {
             src: "10.0.0.1".parse().unwrap(),
             src_port: 22,
             dst_port: 40000,
-            flags: TCP_SYN | TCP_ACK,
+            seq: 1,
             ack: 101,
+            flags: TCP_SYN | TCP_ACK,
         };
         assert!(base.answers(100));
         assert!(!base.answers(99));

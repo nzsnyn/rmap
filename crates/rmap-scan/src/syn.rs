@@ -4,17 +4,18 @@
 //! means filtered. Needs a raw socket: root, or `CAP_NET_RAW` on Linux.
 //!
 //! All probes of one scan share one source port, so a reply is matched by
-//! (target address, target port, our port) alone. Every key is registered
-//! before its probe is sent, so a fast reply is not missed.
+//! (target address, target port, our port) and its acknowledgement number.
+//! Every key is registered before its probe is sent, so a fast reply is not
+//! missed.
 
 use std::collections::HashMap;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rmap_core::{PortState, Protocol, Reason, ScanResult};
-use rmap_packet::{parse_tcp_reply, syn_segment, TCP_ACK, TCP_RST};
+use rmap_packet::{parse_tcp_reply, parse_tcp_segment, rst_segment, syn_segment, syn_segment_v6};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
@@ -25,22 +26,31 @@ enum Answer {
     Closed,
 }
 
-type Key = (Ipv4Addr, u16);
+type Key = (IpAddr, u16);
+
+/// How many times an unanswered probe is sent before giving up. A SYN
+/// dropped by congestion is otherwise reported as filtered.
+const ATTEMPTS: u32 = 2;
 
 /// Whether this process can open a raw TCP socket here.
 pub fn syn_scan_available() -> bool {
-    raw_socket().is_ok()
+    raw_socket(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)).is_ok()
 }
 
-fn raw_socket() -> io::Result<socket2::Socket> {
-    let sock = socket2::Socket::new(
-        socket2::Domain::IPV4,
-        socket2::Type::RAW,
-        Some(socket2::Protocol::TCP),
-    )?;
+fn raw_socket(target: IpAddr) -> io::Result<socket2::Socket> {
+    let domain = if target.is_ipv4() {
+        socket2::Domain::IPV4
+    } else {
+        socket2::Domain::IPV6
+    };
+    let sock = socket2::Socket::new(domain, socket2::Type::RAW, Some(socket2::Protocol::TCP))?;
     // We build the IP header ourselves; without this the kernel prepends its
     // own and treats ours as TCP data (source port 0x4500 instead of ours).
-    sock.set_header_included_v4(true)?;
+    if target.is_ipv4() {
+        sock.set_header_included_v4(true)?;
+    } else {
+        sock.set_header_included_v6(true)?;
+    }
     sock.set_nonblocking(true)?;
     Ok(sock)
 }
@@ -55,50 +65,42 @@ pub async fn syn_scan(
     timeout_dur: Duration,
     src_port: u16,
 ) -> io::Result<Vec<ScanResult>> {
-    let IpAddr::V4(dst) = target else {
-        // Raw IPv6 is a separate socket type and path; not in this scan.
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "SYN scan supports IPv4 only",
-        ));
-    };
-    let local = local_address_for(dst)?;
-    let sock = raw_socket()?;
+    let local = local_address_for(target)?;
+    let sock = raw_socket(target)?;
     // send() on a raw IP socket needs a destination, so connect() it; binding
-    // first keeps our chosen address and port instead of a kernel-chosen one.
-    sock.bind(&socket2::SockAddr::from(SocketAddr::from((
-        local, src_port,
-    ))))?;
-    sock.connect(&socket2::SockAddr::from(SocketAddr::from((dst, 0))))?;
+    // first keeps our chosen address and port instead of kernel-chosen ones.
+    sock.bind(&socket2::SockAddr::from(SocketAddr::new(local, src_port)))?;
+    sock.connect(&socket2::SockAddr::from(SocketAddr::new(target, 0)))?;
     let sock = Arc::new(sock);
     let pending: Arc<Mutex<HashMap<Key, oneshot::Sender<Answer>>>> =
         Arc::new(Mutex::new(HashMap::with_capacity(ports.len())));
 
     // One reader for the whole scan: it parses every reply and wakes the
     // probe waiting for it.
-    let reader = tokio::spawn(read_replies(sock.clone(), pending.clone(), local, src_port));
+    let reader = tokio::spawn(read_replies(
+        sock.clone(),
+        pending.clone(),
+        local,
+        target,
+        src_port,
+    ));
 
     let mut tasks = Vec::with_capacity(ports.len());
     for &port in ports {
         let (tx, rx) = oneshot::channel();
         let pending = pending.clone();
-        pending.lock().unwrap().insert((dst, port), tx);
-        let packet = syn_segment(local, src_port, dst, port, seq_for(port));
-        let sent = sock.send(&packet);
-        tasks.push(async move {
-            let (state, reason) = match sent {
-                Err(_) => (PortState::Filtered, Reason::LocalError),
-                Ok(_) => match timeout(timeout_dur, rx).await {
-                    Ok(Ok(Answer::Open)) => (PortState::Open, Reason::SynAck),
-                    Ok(Ok(Answer::Closed)) => (PortState::Closed, Reason::Reset),
-                    // The sender was dropped: the reader stopped.
-                    Ok(Err(_)) => (PortState::Filtered, Reason::LocalError),
-                    Err(_) => (PortState::Filtered, Reason::NoResponse),
-                },
-            };
-            pending.lock().unwrap().remove(&(dst, port));
-            ScanResult::new(target, Protocol::Tcp, port, state, reason)
-        });
+        pending.lock().unwrap().insert((target, port), tx);
+        let seq = seq_for(port);
+        let packet = segment(local, src_port, target, port, seq);
+        tasks.push(probe(
+            sock.clone(),
+            pending,
+            target,
+            port,
+            packet,
+            rx,
+            timeout_dur,
+        ));
     }
     let mut results = Vec::with_capacity(tasks.len());
     for task in tasks {
@@ -109,15 +111,66 @@ pub async fn syn_scan(
     Ok(results)
 }
 
+/// Send one probe (retrying once on silence) and turn the outcome into a
+/// result.
+async fn probe(
+    sock: Arc<socket2::Socket>,
+    pending: Arc<Mutex<HashMap<Key, oneshot::Sender<Answer>>>>,
+    target: IpAddr,
+    port: u16,
+    packet: Vec<u8>,
+    mut rx: oneshot::Receiver<Answer>,
+    timeout_dur: Duration,
+) -> ScanResult {
+    let mut answered = None;
+    let mut sent = true;
+    for attempt in 0..ATTEMPTS {
+        if sock.send(&packet).is_err() {
+            sent = false;
+            break;
+        }
+        match timeout(timeout_dur, &mut rx).await {
+            Ok(Ok(answer)) => {
+                answered = Some(answer);
+                break;
+            }
+            // The sender was dropped: the reader stopped.
+            Ok(Err(_)) => break,
+            // Silence: send again while attempts remain.
+            Err(_) if attempt + 1 == ATTEMPTS => break,
+            Err(_) => {}
+        }
+    }
+    let (state, reason) = match (sent, answered) {
+        (false, _) => (PortState::Filtered, Reason::LocalError),
+        (true, Some(Answer::Open)) => (PortState::Open, Reason::SynAck),
+        (true, Some(Answer::Closed)) => (PortState::Closed, Reason::Reset),
+        (true, None) => (PortState::Filtered, Reason::NoResponse),
+    };
+    pending.lock().unwrap().remove(&(target, port));
+    ScanResult::new(target, Protocol::Tcp, port, state, reason)
+}
+
+fn segment(local: IpAddr, src_port: u16, target: IpAddr, port: u16, seq: u32) -> Vec<u8> {
+    match (local, target) {
+        (IpAddr::V4(s), IpAddr::V4(d)) => syn_segment(s, src_port, d, port, seq),
+        (IpAddr::V6(s), IpAddr::V6(d)) => syn_segment_v6(s, src_port, d, port, seq),
+        // local_address_for keeps the family of the target.
+        _ => unreachable!("source and target have the same family"),
+    }
+}
+
 /// Our source address for a target: ask the routing table by connecting a
 /// UDP socket (which sends nothing).
-fn local_address_for(dst: Ipv4Addr) -> io::Result<Ipv4Addr> {
-    let sock = std::net::UdpSocket::bind("0.0.0.0:0")?;
-    sock.connect(SocketAddr::from((dst, 9)))?;
-    match sock.local_addr()?.ip() {
-        IpAddr::V4(ip) => Ok(ip),
-        IpAddr::V6(_) => unreachable!("bound to IPv4"),
-    }
+fn local_address_for(target: IpAddr) -> io::Result<IpAddr> {
+    let bind = if target.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    let sock = std::net::UdpSocket::bind(bind)?;
+    sock.connect(SocketAddr::new(target, 9))?;
+    Ok(sock.local_addr()?.ip())
 }
 
 /// Sequence numbers only have to be unique per probe within a scan.
@@ -128,7 +181,8 @@ fn seq_for(port: u16) -> u32 {
 async fn read_replies(
     sock: Arc<socket2::Socket>,
     pending: Arc<Mutex<HashMap<Key, oneshot::Sender<Answer>>>>,
-    local: Ipv4Addr,
+    local: IpAddr,
+    target: IpAddr,
     src_port: u16,
 ) {
     // recv() wants maybe-uninitialized storage; only the first n bytes are
@@ -139,8 +193,16 @@ async fn read_replies(
             Ok(n) => {
                 // SAFETY: recv returned n, so the kernel wrote those bytes.
                 let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n) };
-                let Some(reply) = parse_tcp_reply(bytes) else {
-                    continue;
+                // IPv4 raw sockets deliver the IP header, IPv6 ones strip it,
+                // so IPv6 replies are bare TCP segments attributed to the
+                // target we probed.
+                let reply = match parse_tcp_reply(bytes) {
+                    Some(reply) => reply,
+                    None if local.is_ipv6() => match parse_tcp_segment(bytes, target) {
+                        Some(reply) => reply,
+                        None => continue,
+                    },
+                    None => continue,
                 };
                 if reply.dst_port != src_port {
                     continue;
@@ -152,13 +214,21 @@ async fn read_replies(
                 } else {
                     continue;
                 };
-                if let Some(tx) = pending.lock().unwrap().remove(&(reply.src, reply.src_port)) {
+                // Only a reply whose acknowledgement matches the probe's
+                // sequence belongs to it.
+                if !reply.answers(seq_for(reply.src_port)) {
+                    continue;
+                }
+                let key = (reply.src, reply.src_port);
+                if let Some(tx) = pending.lock().unwrap().remove(&key) {
                     let _ = tx.send(answer);
+                } else {
+                    continue;
                 }
                 if answer == Answer::Open {
                     // Answering a SYN/ACK with nothing would leave the target
                     // retransmitting it, so finish the exchange with a RST.
-                    let rst = rst_segment(local, src_port, reply);
+                    let rst = rst_segment(local, src_port, &reply, 0);
                     let _ = sock.send(&rst);
                 }
             }
@@ -170,19 +240,10 @@ async fn read_replies(
     }
 }
 
-/// A RST/ACK from us back to a host that answered our SYN with a SYN/ACK.
-fn rst_segment(local: Ipv4Addr, src_port: u16, reply: rmap_packet::TcpReply) -> Vec<u8> {
-    // Build a normal segment our way, then turn it into a RST/ACK with the
-    // acknowledgement number the target expects (its sequence + 1).
-    let mut pkt = syn_segment(local, src_port, reply.src, reply.src_port, 0);
-    let tcp = rmap_packet::IPV4_HEADER_LEN;
-    pkt[tcp + 13] = TCP_RST | TCP_ACK;
-    pkt
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Ipv4Addr;
 
     #[test]
     fn seq_is_unique_per_port() {
@@ -195,18 +256,49 @@ mod tests {
     #[test]
     fn rst_comes_from_us_and_targets_the_responder() {
         let reply = rmap_packet::TcpReply {
-            src: Ipv4Addr::new(10, 0, 0, 2),
+            src: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
             src_port: 443,
             dst_port: 40000,
-            flags: rmap_packet::TCP_SYN | TCP_ACK,
+            seq: 7,
+            ack: 40001,
+            flags: rmap_packet::TCP_SYN | rmap_packet::TCP_ACK,
         };
-        let pkt = rst_segment(Ipv4Addr::new(10, 0, 0, 1), 40000, reply);
+        let pkt = rst_segment(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 40000, &reply, 0);
         let parsed = parse_tcp_reply(&pkt).unwrap();
         // Source is the client (our address and port), destination the server.
-        assert_eq!(parsed.src, Ipv4Addr::new(10, 0, 0, 1));
+        assert_eq!(parsed.src, IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)));
         assert_eq!(parsed.src_port, 40000);
         assert_eq!(parsed.dst_port, 443);
+        assert_eq!(parsed.ack, 8);
         assert!(parsed.is_rst());
+    }
+
+    #[test]
+    fn segment_family_follows_the_target() {
+        let v4 = segment(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            40000,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            22,
+            1,
+        );
+        assert_eq!(v4[0] >> 4, 4);
+        let v6 = segment(
+            IpAddr::V6("::1".parse().unwrap()),
+            40000,
+            IpAddr::V6("::1".parse().unwrap()),
+            22,
+            1,
+        );
+        assert_eq!(v6[0] >> 4, 6);
+    }
+
+    #[test]
+    fn local_address_keeps_the_family() {
+        assert!(local_address_for("127.0.0.1".parse().unwrap())
+            .unwrap()
+            .is_ipv4());
+        assert!(local_address_for("::1".parse().unwrap()).unwrap().is_ipv6());
     }
 
     #[test]
