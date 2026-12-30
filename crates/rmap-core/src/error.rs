@@ -9,7 +9,7 @@ pub enum ParseError {
     InvalidTarget(String),
     /// A CIDR prefix length was out of range for its address family.
     InvalidPrefix { input: String, max: u8 },
-    /// A port number was outside `0..=65535`.
+    /// A port number was outside `1..=65535`.
     PortOutOfRange(u16),
     /// A port range had its start greater than its end.
     InvalidPortRange { start: u16, end: u16 },

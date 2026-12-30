@@ -100,13 +100,13 @@ impl FromStr for PortSpec {
     }
 }
 
-/// Parse one port number, clamped to `u16`, with a clear error for overflow.
+/// Parse one port number, rejecting 0 and anything above `u16::MAX`.
 fn parse_port(s: &str) -> Result<u16, ParseError> {
     let s = s.trim();
     let n: u32 = s
         .parse()
         .map_err(|_| ParseError::InvalidPort(s.to_string()))?;
-    if n > u32::from(u16::MAX) {
+    if n == 0 || n > u32::from(u16::MAX) {
         return Err(ParseError::PortOutOfRange(u16::MAX));
     }
     Ok(n as u16)
@@ -185,6 +185,9 @@ mod tests {
             "70000".parse::<PortSpec>(),
             Err(ParseError::PortOutOfRange(_))
         ));
+        // Port 0 is not a usable TCP port.
+        assert!("0".parse::<PortSpec>().is_err());
+        assert!("0-80".parse::<PortSpec>().is_err());
     }
 
     #[test]
