@@ -92,7 +92,10 @@ pub async fn syn_scan(
         pending.lock().unwrap().insert((target, port), tx);
         let seq = seq_for(port);
         let packet = segment(local, src_port, target, port, seq);
-        tasks.push(probe(
+        // Spawned, not just created: a future only runs while it is polled,
+        // so awaiting them one by one would send one SYN, wait for its
+        // timeout, then send the next. The reply map is keyed per port.
+        tasks.push(tokio::spawn(probe(
             sock.clone(),
             pending,
             target,
@@ -100,11 +103,14 @@ pub async fn syn_scan(
             packet,
             rx,
             timeout_dur,
-        ));
+        )));
     }
     let mut results = Vec::with_capacity(tasks.len());
     for task in tasks {
-        results.push(task.await);
+        // A probe never panics; treat a joined error as no result.
+        if let Ok(result) = task.await {
+            results.push(result);
+        }
     }
     reader.abort();
     results.sort_by_key(|r| r.port);
