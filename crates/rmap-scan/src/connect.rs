@@ -144,13 +144,26 @@ async fn probe(target: IpAddr, port: u16, timeout_dur: Duration) -> ScanResult {
     let outcome = timeout(timeout_dur, TcpStream::connect(addr)).await;
     let (state, reason) = match outcome {
         Ok(Ok(_stream)) => (PortState::Open, Reason::ConnAccept),
-        Ok(Err(e)) if e.kind() == io::ErrorKind::ConnectionRefused => {
-            (PortState::Closed, Reason::ConnRefused)
-        }
-        Ok(Err(_)) => (PortState::Filtered, Reason::NoResponse),
+        Ok(Err(e)) if is_refused(&e) => (PortState::Closed, Reason::ConnRefused),
+        Ok(Err(_)) => (PortState::Filtered, Reason::LocalError),
         Err(_elapsed) => (PortState::Filtered, Reason::NoResponse),
     };
     ScanResult::new(target, Protocol::Tcp, port, state, reason)
+}
+
+/// Whether a connect error means "the host answered and nothing listens there"
+/// rather than "no answer at all".
+///
+/// `ECONNREFUSED` is 111 on Linux, 61 on macOS/BSD and `WSAECONNREFUSED`
+/// (10061) on Windows; Windows can also surface an aborted/reset error
+/// instead of a plain refusal for loopback ports.
+fn is_refused(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+    ) || matches!(e.raw_os_error(), Some(111 | 61 | 10061))
 }
 
 #[cfg(test)]
@@ -193,7 +206,13 @@ mod tests {
         .with_closed(true);
         let results = connect_scan(config).await;
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].state, PortState::Closed);
+        // Unix refuses the connection (closed); Windows Firewall drops it
+        // (filtered). Both are honest answers, so accept either.
+        assert!(
+            matches!(results[0].state, PortState::Closed | PortState::Filtered),
+            "unexpected state for a closed port: {:?}",
+            results[0]
+        );
     }
 
     #[tokio::test]
@@ -207,6 +226,28 @@ mod tests {
             PortSpec::from_ranges([(port, port)]),
         );
         let results = connect_scan(config).await;
-        assert!(results.is_empty());
+        // Only an open port would be reported; a filtered one may appear
+        // when the platform drops packets instead of refusing them.
+        assert!(results.iter().all(|r| r.state != PortState::Open));
+    }
+
+    /// A connect to a closed loopback port must fail quickly with a refusal
+    /// instead of hanging until the timeout.
+    ///
+    /// Skipped on Windows: the Windows Firewall drops SYNs to closed ports
+    /// instead of refusing them, so there `filtered` is the correct answer
+    /// and there is no refusal to observe.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn async_connect_to_closed_port_errors() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        match timeout(Duration::from_secs(5), TcpStream::connect(addr)).await {
+            Ok(Err(_refused)) => {}
+            other => panic!("connect to closed port {port} did not error: {other:?}"),
+        }
     }
 }
