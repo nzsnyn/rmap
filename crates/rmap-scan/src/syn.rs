@@ -51,6 +51,9 @@ fn raw_socket(target: IpAddr) -> io::Result<socket2::Socket> {
     } else {
         sock.set_header_included_v6(true)?;
     }
+    // A burst of replies must fit in the socket queue, or the kernel drops
+    // them and open ports look filtered.
+    sock.set_recv_buffer_size(4 << 20).ok();
     sock.set_nonblocking(true)?;
     Ok(sock)
 }
@@ -64,6 +67,7 @@ pub async fn syn_scan(
     ports: &[u16],
     timeout_dur: Duration,
     src_port: u16,
+    limiter: Arc<tokio::sync::Semaphore>,
 ) -> io::Result<Vec<ScanResult>> {
     let local = local_address_for(target)?;
     let sock = raw_socket(target)?;
@@ -71,7 +75,14 @@ pub async fn syn_scan(
     // first keeps our chosen address and port instead of kernel-chosen ones.
     sock.bind(&socket2::SockAddr::from(SocketAddr::new(local, src_port)))?;
     sock.connect(&socket2::SockAddr::from(SocketAddr::new(target, 0)))?;
-    let sock = Arc::new(sock);
+    // The reader must wake on readability instead of polling: a burst of
+    // replies can overflow the queue between two polls, and a dropped reply
+    // turns an open port into "filtered".
+    // SAFETY: the AsyncFd owns the socket and keeps it open for its whole
+    // lifetime; nothing else closes its descriptor.
+    let sock = Arc::new(unsafe {
+        tokio::io::unix::AsyncFd::register_with_interest(sock, tokio::io::Interest::READABLE)?
+    });
     let pending: Arc<Mutex<HashMap<Key, oneshot::Sender<Answer>>>> =
         Arc::new(Mutex::new(HashMap::with_capacity(ports.len())));
 
@@ -87,7 +98,8 @@ pub async fn syn_scan(
 
     let mut tasks = Vec::with_capacity(ports.len());
     for &port in ports {
-        let (tx, rx) = oneshot::channel();
+        let (sock, limiter) = (sock.clone(), limiter.clone());
+        let (tx, mut rx) = oneshot::channel();
         let pending = pending.clone();
         pending.lock().unwrap().insert((target, port), tx);
         let seq = seq_for(port);
@@ -95,15 +107,18 @@ pub async fn syn_scan(
         // Spawned, not just created: a future only runs while it is polled,
         // so awaiting them one by one would send one SYN, wait for its
         // timeout, then send the next. The reply map is keyed per port.
-        tasks.push(tokio::spawn(probe(
-            sock.clone(),
-            pending,
-            target,
-            port,
-            packet,
-            rx,
-            timeout_dur,
-        )));
+        tasks.push(tokio::spawn(async move {
+            let probe = Probe {
+                sock,
+                pending,
+                target,
+                port,
+                packet,
+                timeout_dur,
+                limiter,
+            };
+            probe_with(&probe, &mut rx).await
+        }));
     }
     let mut results = Vec::with_capacity(tasks.len());
     for task in tasks {
@@ -119,23 +134,29 @@ pub async fn syn_scan(
 
 /// Send one probe (retrying once on silence) and turn the outcome into a
 /// result.
-async fn probe(
-    sock: Arc<socket2::Socket>,
+/// A probe: the socket, the reply map, the port and its limits.
+struct Probe {
+    sock: Arc<tokio::io::unix::AsyncFd<socket2::Socket>>,
     pending: Arc<Mutex<HashMap<Key, oneshot::Sender<Answer>>>>,
     target: IpAddr,
     port: u16,
     packet: Vec<u8>,
-    mut rx: oneshot::Receiver<Answer>,
     timeout_dur: Duration,
-) -> ScanResult {
+    limiter: Arc<tokio::sync::Semaphore>,
+}
+
+async fn probe_with(p: &Probe, rx: &mut oneshot::Receiver<Answer>) -> ScanResult {
+    // The same run-wide limiter the connect scan uses: without it every port
+    // of a big scan would be in flight at once.
+    let _permit = p.limiter.acquire().await;
     let mut answered = None;
     let mut sent = true;
     for attempt in 0..ATTEMPTS {
-        if sock.send(&packet).is_err() {
+        if p.sock.get_ref().send(&p.packet).is_err() {
             sent = false;
             break;
         }
-        match timeout(timeout_dur, &mut rx).await {
+        match timeout(p.timeout_dur, &mut *rx).await {
             Ok(Ok(answer)) => {
                 answered = Some(answer);
                 break;
@@ -153,8 +174,8 @@ async fn probe(
         (true, Some(Answer::Closed)) => (PortState::Closed, Reason::Reset),
         (true, None) => (PortState::Filtered, Reason::NoResponse),
     };
-    pending.lock().unwrap().remove(&(target, port));
-    ScanResult::new(target, Protocol::Tcp, port, state, reason)
+    p.pending.lock().unwrap().remove(&(p.target, p.port));
+    ScanResult::new(p.target, Protocol::Tcp, p.port, state, reason)
 }
 
 fn segment(local: IpAddr, src_port: u16, target: IpAddr, port: u16, seq: u32) -> Vec<u8> {
@@ -185,7 +206,7 @@ fn seq_for(port: u16) -> u32 {
 }
 
 async fn read_replies(
-    sock: Arc<socket2::Socket>,
+    sock: Arc<tokio::io::unix::AsyncFd<socket2::Socket>>,
     pending: Arc<Mutex<HashMap<Key, oneshot::Sender<Answer>>>>,
     local: IpAddr,
     target: IpAddr,
@@ -195,53 +216,55 @@ async fn read_replies(
     // ever read, and the kernel initializes those.
     let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 1500];
     loop {
-        match sock.recv(&mut buf) {
-            Ok(n) => {
-                // SAFETY: recv returned n, so the kernel wrote those bytes.
-                let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n) };
-                // IPv4 raw sockets deliver the IP header, IPv6 ones strip it,
-                // so IPv6 replies are bare TCP segments attributed to the
-                // target we probed.
-                let reply = match parse_tcp_reply(bytes) {
-                    Some(reply) => reply,
-                    None if local.is_ipv6() => match parse_tcp_segment(bytes, target) {
-                        Some(reply) => reply,
-                        None => continue,
-                    },
-                    None => continue,
-                };
-                if reply.dst_port != src_port {
-                    continue;
-                }
-                let answer = if reply.is_syn_ack() {
-                    Answer::Open
-                } else if reply.is_rst() {
-                    Answer::Closed
-                } else {
-                    continue;
-                };
-                // Only a reply whose acknowledgement matches the probe's
-                // sequence belongs to it.
-                if !reply.answers(seq_for(reply.src_port)) {
-                    continue;
-                }
-                let key = (reply.src, reply.src_port);
-                if let Some(tx) = pending.lock().unwrap().remove(&key) {
-                    let _ = tx.send(answer);
-                } else {
-                    continue;
-                }
-                if answer == Answer::Open {
-                    // Answering a SYN/ACK with nothing would leave the target
-                    // retransmitting it, so finish the exchange with a RST.
-                    let rst = rst_segment(local, src_port, &reply, 0);
-                    let _ = sock.send(&rst);
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
-            Err(_) => return,
+        // Wait until the socket is readable, then drain it completely.
+        let Ok(mut ready) = sock.readable().await else {
+            return;
+        };
+        let n = match ready.try_io(|inner| inner.get_ref().recv(&mut buf)) {
+            Ok(Ok(n)) => n,
+            // WouldBlock: another task drained it first.
+            Ok(Err(_)) => return,
+            Err(_) => continue,
+        };
+        // SAFETY: recv returned n, so the kernel wrote those bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), n) };
+        // IPv4 raw sockets deliver the IP header, IPv6 ones strip it, so
+        // IPv6 replies are bare TCP segments attributed to the target.
+        let reply = match parse_tcp_reply(bytes) {
+            Some(reply) => reply,
+            None if local.is_ipv6() => match parse_tcp_segment(bytes, target) {
+                Some(reply) => reply,
+                None => continue,
+            },
+            None => continue,
+        };
+        if reply.dst_port != src_port {
+            continue;
+        }
+        let answer = if reply.is_syn_ack() {
+            Answer::Open
+        } else if reply.is_rst() {
+            Answer::Closed
+        } else {
+            continue;
+        };
+        // Only a reply whose acknowledgement matches the probe's sequence
+        // belongs to it.
+        if !reply.answers(seq_for(reply.src_port)) {
+            continue;
+        }
+        let key = (reply.src, reply.src_port);
+        let sender = pending.lock().unwrap().remove(&key);
+        if let Some(tx) = sender {
+            let _ = tx.send(answer);
+        } else {
+            continue;
+        }
+        if answer == Answer::Open {
+            // Answering a SYN/ACK with nothing would leave the target
+            // retransmitting it, so finish the exchange with a RST.
+            let rst = rst_segment(local, src_port, &reply, 0);
+            let _ = sock.get_ref().send(&rst);
         }
     }
 }

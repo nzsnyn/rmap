@@ -253,6 +253,7 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
                     &ports.iter().collect::<Vec<_>>(),
                     timeout,
                     src_port,
+                    limiter.clone(),
                 )
                 .await
                 {
