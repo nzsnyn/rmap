@@ -38,12 +38,12 @@ Sudah ada di v0.1.1 (lihat [CHANGELOG](../CHANGELOG.md)):
 - Output: normal ala nmap, `-oN` lewat `-o`, JSON (`--output-json`, berskema), `-v`, `--reason`, `-q`
 
 Belum ada (dipindah ke milestone berikutnya):
-- Rentang IP dan file target (`-iL`), exclude (`--exclude`) → v0.2
+- Rentang IP dan file target (`-iL`), exclude (`--exclude`) → v0.2 (sudah ada)
 - Host discovery: ARP (LAN, root), ICMP echo, TCP SYN/ACK ping, UDP ping; `-sn`, `-Pn` → M2
 - TCP SYN scan (`-sS`) — raw socket, Linux → M1
 - UDP scan dasar (`-sU`) → M2
 - Timing: `-T0..5`, `--min-rate`, `--max-rate`, retries → M2
-- `-oX` (XML), `-oG` (grepable) → M2
+- `-oX` (XML) sudah ada; `-oG` (grepable) → M2
 - Service/version detection (`-sV`) dasar via `nmap-service-probes` → M3
 
 ### v0.2+

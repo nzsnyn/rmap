@@ -17,7 +17,8 @@ JSON output.
 | Target parsing (IP, CIDR, hostname) | done | CIDR is masked and expanded (up to 65536 hosts); network and broadcast addresses are skipped |
 | Port specs (`-p`, `--top-ports`, `-F`) | done | `-p 22,80,443,1000-2000` |
 | TCP connect scan (`-sT`, default) | done | No privileges needed, async and concurrent |
-| Normal output (`-o`), JSON (`--output-json`) | done | See [JSON output](#json-output) for the shape |
+| Normal output (`-o`), JSON (`--output-json`), XML (`--oX`) | done | See [JSON output](#json-output) for the shape |
+| Target lists and exclusions (`-iL`, `--exclude`) | done | One target per line, `#` comments |
 | Every port on `-v`, `--reason` column | done | Without them only open ports are listed, plus a `Not shown:` summary |
 | Several addresses per hostname | done | All A/AAAA records are scanned, not just the first |
 | TCP SYN scan (raw sockets) | planned | |
@@ -57,6 +58,12 @@ rmap scanme.nmap.org -p 22,80,443 -v --reason
 
 # Save JSON output
 rmap example.com -p 1-1024 --output-json out.json -q
+
+# Read targets from a file and skip one subnet
+rmap -iL targets.txt --exclude 192.168.1.0/24 -F
+
+# nmap-style XML
+rmap 127.0.0.1 -p 22,80 --oX out.xml -q
 ```
 
 Example output:

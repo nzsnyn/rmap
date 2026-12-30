@@ -6,6 +6,12 @@ renamed or removed.
 
 ## [Unreleased]
 
+### Added
+
+- `-iL`/`--input-list` reads targets from a file, and `--exclude` drops an
+  address, CIDR block or hostname from the scan set.
+- `--oX`/`--output-xml` writes nmap-style XML.
+
 ## [0.1.2]
 
 ### Fixed
