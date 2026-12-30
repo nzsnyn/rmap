@@ -231,7 +231,7 @@ rmap memakai **hybrid**: stateful untuk scan umum, sweep untuk rentang besar.
 |---|---|---|
 | M0 | Workspace skeleton, CLI parsing, target/port parsing, connect scan, output normal, CI, README, design doc, lisensi | 1–2 minggu |
 | M1 | Raw SYN engine Linux (send/recv AF_PACKET), reply matcher, retransmisi, timing dasar, benchmark | 3–4 minggu |
-| M2 | Host discovery, UDP scan, XML/JSON output, top-ports + parser nmap-services | 3–4 minggu |
+| M2 | Host discovery, UDP scan, XML/JSON output, parser nmap-services lengkap (tabel top-1000 sudah ada di M0) | 3–4 minggu |
 | M3 | `-sV` service detection (subset), TLS probes | 4–6 minggu |
 | M4 | `-O` OS detection + scoring | 3–5 minggu |
 | M5 | Scripting engine (Lua via mlua ATAU Rust-native plugin) | 4–8 minggu |

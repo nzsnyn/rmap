@@ -3,6 +3,9 @@
 //! Data derived from `nmap-services` (port, service, open frequency), sorted
 //! by how often the port is found open. `-F`, `--top-ports` and the default
 //! scan all read this table, and so does the SERVICE column.
+//!
+//! The table is static: regenerate it with `scripts/update-services.py` when
+//! nmap's data changes (it downloads `nmap-services` and rewrites this file).
 
 /// The 1000 most common TCP ports as `(port, service)`, most common first.
 pub static TOP_TCP_PORTS: [(u16, &str); 1000] = [

@@ -82,6 +82,60 @@ fn verbose_shows_not_listening_port() {
         .stdout(predicate::str::contains(format!("{port}/tcp open")).not());
 }
 
+/// What the platform says about a port nobody listens on: unix refuses
+/// (`closed`), the Windows Firewall mostly drops (`filtered`). Both honest.
+#[cfg(windows)]
+const NOT_LISTENING: &[&str] = &["closed", "filtered"];
+#[cfg(not(windows))]
+const NOT_LISTENING: &[&str] = &["closed"];
+
+#[test]
+fn reason_shows_closed_port_without_verbose() {
+    let port = closed_port();
+    Command::cargo_bin("rmap")
+        .unwrap()
+        .args([
+            "--reason",
+            "--timeout",
+            "5000",
+            "127.0.0.1",
+            "-p",
+            &port.to_string(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!("{port}/tcp")))
+        .stdout(predicate::str::contains("REASON"))
+        .stdout(predicate::str::contains(NOT_LISTENING[0]));
+}
+
+#[test]
+fn no_reason_no_closed_rows() {
+    let port = closed_port();
+    Command::cargo_bin("rmap")
+        .unwrap()
+        .args(["--timeout", "5000", "127.0.0.1", "-p", &port.to_string()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!("{port}/tcp")).not())
+        .stdout(predicate::str::contains("REASON").not());
+}
+
+#[test]
+fn fast_scan_probes_common_ports() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // -F probes the 100 most common ports; a random ephemeral port is not
+    // one of them, so it must not appear even though it is open.
+    Command::cargo_bin("rmap")
+        .unwrap()
+        .args(["127.0.0.1", "-F", "--timeout", "300"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!("{port}/tcp")).not());
+    drop(listener);
+}
+
 #[test]
 fn writes_json_output_file() {
     let port = closed_port();
