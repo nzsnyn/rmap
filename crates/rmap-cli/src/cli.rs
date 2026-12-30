@@ -75,6 +75,10 @@ pub struct Args {
     #[arg(long = "output-json", value_name = "FILE", visible_alias = "oj")]
     pub json_output: Option<PathBuf>,
 
+    /// Write XML output to a file (nmap-compatible element names).
+    #[arg(long = "output-xml", value_name = "FILE", visible_alias = "oX")]
+    pub xml_output: Option<PathBuf>,
+
     /// Do not print normal output to stdout.
     #[arg(short = 'q', long = "quiet")]
     pub quiet: bool,

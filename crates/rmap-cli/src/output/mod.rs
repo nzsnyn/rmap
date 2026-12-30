@@ -6,9 +6,11 @@ use rmap_core::{PortState, ScanResult};
 
 pub mod json;
 pub mod normal;
+pub mod xml;
 
 pub use json::to_json;
 pub use normal::render_normal;
+pub use xml::to_xml;
 
 /// Anything that can present a finished scan.
 pub trait ScanOutput {

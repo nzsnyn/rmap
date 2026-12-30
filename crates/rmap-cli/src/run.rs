@@ -6,7 +6,7 @@ use rmap_core::{ScanResult, TargetSpec};
 use rmap_scan::{connect_scan_shared, ScanConfig};
 
 use crate::cli::Args;
-use crate::output::{to_json, write_to_file, NormalOutput, ScanOutput};
+use crate::output::{to_json, to_xml, write_to_file, NormalOutput, ScanOutput};
 
 /// What one scan run produced.
 #[derive(Debug)]
@@ -14,6 +14,7 @@ pub struct ScanRun {
     pub results: Vec<ScanResult>,
     pub normal: String,
     pub json: String,
+    pub xml: String,
 }
 
 /// Resolve a target spec into addresses. Hostnames are resolved with the
@@ -241,6 +242,7 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
     }
     .render(&results);
     let json = to_json(&results);
+    let xml = to_xml(&results);
 
     if let Some(path) = &args.normal_output {
         write_to_file(path, &normal)?;
@@ -248,11 +250,15 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
     if let Some(path) = &args.json_output {
         write_to_file(path, &json)?;
     }
+    if let Some(path) = &args.xml_output {
+        write_to_file(path, &xml)?;
+    }
 
     Ok(ScanRun {
         results,
         normal,
         json,
+        xml,
     })
 }
 #[cfg(test)]
