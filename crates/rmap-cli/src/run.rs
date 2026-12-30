@@ -19,13 +19,27 @@ pub struct ScanRun {
 /// Resolve a target spec into addresses. Hostnames are resolved with the
 /// system resolver; CIDR blocks are expanded (capped for safety).
 pub async fn resolve_targets(targets: &[TargetSpec]) -> anyhow::Result<Vec<IpAddr>> {
+    resolve_targets_family(targets, None).await
+}
+
+/// Like [`resolve_targets`], keeping only one address family when `family`
+/// is `Some(true)` (IPv4) or `Some(false)` (IPv6).
+pub async fn resolve_targets_family(
+    targets: &[TargetSpec],
+    family: Option<bool>,
+) -> anyhow::Result<Vec<IpAddr>> {
     /// Never expand more than this many hosts from one invocation.
     const MAX_HOSTS: u64 = 65536;
 
+    let keep = |ip: &IpAddr| match family {
+        None => true,
+        Some(want_v4) => ip.is_ipv4() == want_v4,
+    };
     let mut out: Vec<IpAddr> = Vec::new();
     for t in targets {
         match t {
-            TargetSpec::Ip(ip) => out.push(*ip),
+            TargetSpec::Ip(ip) if keep(ip) => out.push(*ip),
+            TargetSpec::Ip(_) => {}
             TargetSpec::Cidr { .. } => {
                 let Some(n) = t.len() else {
                     anyhow::bail!("target {t:?} is too large to expand; use a smaller block");
@@ -35,7 +49,7 @@ pub async fn resolve_targets(targets: &[TargetSpec]) -> anyhow::Result<Vec<IpAdd
                         "target {t:?} expands to {n}+ hosts, more than the {MAX_HOSTS} limit; split it first"
                     );
                 }
-                out.extend(t.hosts());
+                out.extend(t.hosts().filter(keep));
             }
             TargetSpec::Hostname(h) => {
                 let addrs: Vec<IpAddr> = tokio::net::lookup_host((h.as_str(), 0))
@@ -45,7 +59,7 @@ pub async fn resolve_targets(targets: &[TargetSpec]) -> anyhow::Result<Vec<IpAdd
                 if addrs.is_empty() {
                     anyhow::bail!("could not resolve hostname: {h}");
                 }
-                out.extend(addrs);
+                out.extend(addrs.into_iter().filter(keep));
             }
         }
     }
@@ -62,14 +76,23 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
             anyhow::bail!("unsupported scan type -s{other}: only -sT (connect) exists in v0.1")
         }
     }
-    let mut hosts = resolve_targets(&args.targets).await?;
-    if args.ipv4 {
-        hosts.retain(|h| h.is_ipv4());
+    let family = if args.ipv4 {
+        Some(true)
     } else if args.ipv6 {
-        hosts.retain(|h| h.is_ipv6());
-    }
-    if hosts.is_empty() {
-        anyhow::bail!("no addresses left after the address-family filter");
+        Some(false)
+    } else {
+        None
+    };
+    let hosts = resolve_targets_family(&args.targets, family).await?;
+    if family.is_some() {
+        let want_v4 = args.ipv4;
+        if hosts.is_empty() {
+            anyhow::bail!(
+                "no {} addresses in the targets ({} was given)",
+                if want_v4 { "IPv4" } else { "IPv6" },
+                if want_v4 { "-4" } else { "-6" }
+            );
+        }
     }
     let ports = args.resolved_ports();
 
