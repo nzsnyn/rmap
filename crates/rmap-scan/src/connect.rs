@@ -12,15 +12,10 @@ use tokio::time::timeout;
 /// Configuration for one scan.
 #[derive(Debug, Clone)]
 pub struct ScanConfig {
-    /// Target address to scan.
     pub target: IpAddr,
-    /// Ports to try.
     pub ports: PortSpec,
-    /// Per-port timeout.
     pub timeout: Duration,
-    /// Maximum number of concurrent probes.
     pub concurrency: usize,
-    /// Report closed ports too (nmap shows them only with `-v`).
     pub show_closed: bool,
 }
 
@@ -74,8 +69,6 @@ impl ConnectScanner {
         let target = self.config.target;
         let timeout_dur = self.config.timeout;
         let show_closed = self.config.show_closed;
-        // The semaphore is the only limit on in-flight probes: a permit is
-        // taken before each task is spawned.
         let sem = Arc::new(Semaphore::new(self.config.concurrency));
         let mut tasks: JoinSet<ScanResult> = JoinSet::new();
         let mut results = Vec::with_capacity(self.config.ports.count() as usize);

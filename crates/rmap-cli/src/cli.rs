@@ -67,8 +67,6 @@ pub struct Args {
 }
 
 impl Args {
-    /// Ports selected by the flags, using the default top-1000 when nothing
-    /// was specified.
     pub fn resolved_ports(&self) -> PortSpec {
         if let Some(p) = &self.ports {
             p.clone()

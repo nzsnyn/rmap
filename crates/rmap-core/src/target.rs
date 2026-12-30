@@ -38,7 +38,6 @@ impl TargetSpec {
                     }
                     let size: u64 = 1u64 << host_bits;
                     let network = u64::from(n) & !(size - 1);
-                    // /31 → both addresses usable; otherwise skip network+broadcast.
                     let skip = if host_bits <= 1 { 0 } else { 1 };
                     let start = network + skip;
                     let end = network + size - 1 - skip;
@@ -121,7 +120,6 @@ impl FromStr for TargetSpec {
         if let Ok(ip) = s.parse::<IpAddr>() {
             return Ok(TargetSpec::Ip(ip));
         }
-        // Hostname validation: labels of [A-Za-z0-9-], dots allowed.
         if s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
         {

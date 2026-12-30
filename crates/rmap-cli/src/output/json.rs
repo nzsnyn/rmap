@@ -34,7 +34,6 @@ mod tests {
         assert!(j.contains("\"port\": 443"));
         assert!(j.contains("\"state\": \"open\""));
         assert!(j.contains("\"tool\": \"rmap\""));
-        // Must be valid JSON.
         let _: serde_json::Value = serde_json::from_str(&j).unwrap();
     }
 }

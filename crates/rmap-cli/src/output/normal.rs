@@ -20,7 +20,6 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool) -> String {
 
     for (ip, rows) in group_by_target(results) {
         let _ = writeln!(out, "\nrmap scan report for {ip}");
-        // A host that only timed out gave no evidence it is up.
         let up = rows
             .iter()
             .any(|r| !(r.state == PortState::Filtered && r.reason == Reason::NoResponse));

@@ -17,7 +17,6 @@ impl PortSpec {
     pub fn from_ranges(ranges: impl IntoIterator<Item = (u16, u16)>) -> Self {
         let mut sorted: Vec<(u16, u16)> = ranges.into_iter().filter(|(s, e)| s <= e).collect();
         sorted.sort_unstable();
-        // Merge overlapping / adjacent ranges.
         let mut merged: Vec<(u16, u16)> = Vec::new();
         for (s, e) in sorted {
             match merged.last_mut() {

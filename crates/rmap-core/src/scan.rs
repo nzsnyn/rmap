@@ -48,21 +48,13 @@ impl PortState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reason {
-    /// Connection accepted (connect scan).
     ConnAccept,
-    /// Connection refused (connect scan).
     ConnRefused,
-    /// Timed out with no answer.
     NoResponse,
-    /// ICMP unreachable arrived.
     IcmpUnreach,
-    /// Raw TCP SYN/ACK seen (SYN scan).
     SynAck,
-    /// Raw TCP RST seen (SYN scan).
     Reset,
-    /// ARP reply (local network discovery).
     ArpResponse,
-    /// Local error other than the ones above.
     LocalError,
 }
 
