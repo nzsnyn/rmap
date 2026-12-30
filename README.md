@@ -4,6 +4,8 @@ A network mapper written in Rust. It scans ports the way nmap does, and the goal
 is to grow it into a full scanner: TCP and UDP, service detection, OS
 fingerprinting, all in safe Rust.
 
+![rmap scanning 127.0.0.1: the connect scan lists every port with its state, service and reason](docs/screenshot-connect-scan.jpeg)
+
 [![CI](https://github.com/nzsnyn/rmap/actions/workflows/ci.yml/badge.svg)](https://github.com/nzsnyn/rmap/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
