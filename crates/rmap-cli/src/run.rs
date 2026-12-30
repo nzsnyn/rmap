@@ -71,6 +71,94 @@ pub async fn resolve_targets_family(
     Ok(out)
 }
 
+/// Read a target list: one target per line, `#` starts a comment.
+fn read_target_list(path: &std::path::Path) -> anyhow::Result<Vec<TargetSpec>> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let t: TargetSpec = line
+            .parse()
+            .map_err(|e| anyhow::anyhow!("{}:{}: {e}", path.display(), n + 1))?;
+        out.push(t);
+    }
+    Ok(out)
+}
+
+/// What an `--exclude` entry covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Excluded {
+    Ip(IpAddr),
+    Block { base: IpAddr, prefix: u8 },
+}
+
+impl Excluded {
+    fn contains(&self, ip: &IpAddr) -> bool {
+        match self {
+            Excluded::Ip(one) => one == ip,
+            Excluded::Block { base, prefix } => {
+                prefix_of(ip) >= *prefix && same_block(base, ip, *prefix)
+            }
+        }
+    }
+}
+
+fn prefix_of(ip: &IpAddr) -> u8 {
+    if ip.is_ipv4() {
+        32
+    } else {
+        128
+    }
+}
+
+/// Whether `ip` sits in the `prefix`-sized network of `base` (same family).
+fn same_block(base: &IpAddr, ip: &IpAddr, prefix: u8) -> bool {
+    match (base, ip) {
+        (IpAddr::V4(b), IpAddr::V4(i)) => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u32::MAX << (32 - prefix)
+            };
+            u32::from(*b) & mask == u32::from(*i) & mask
+        }
+        (IpAddr::V6(b), IpAddr::V6(i)) => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u128::MAX << (128 - prefix)
+            };
+            u128::from(*b) & mask == u128::from(*i) & mask
+        }
+        _ => false,
+    }
+}
+
+/// Exclusions may be addresses, CIDR blocks or hostnames; hostnames are
+/// resolved once here.
+async fn exclusion_set(specs: &[TargetSpec]) -> anyhow::Result<Vec<Excluded>> {
+    let mut out = Vec::new();
+    for spec in specs {
+        match spec {
+            TargetSpec::Ip(ip) => out.push(Excluded::Ip(*ip)),
+            TargetSpec::Cidr { base, prefix } => out.push(Excluded::Block {
+                base: *base,
+                prefix: *prefix,
+            }),
+            TargetSpec::Hostname(_) => {
+                for ip in resolve_targets(std::slice::from_ref(spec)).await? {
+                    out.push(Excluded::Ip(ip));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// `requested`, capped by the soft file-descriptor limit: every probe in
 /// flight holds one socket, and going past the limit turns real results into
 /// `local-error` rows.
@@ -100,6 +188,11 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
             anyhow::bail!("unsupported scan type -s{other}: only -sT (connect) exists in v0.1")
         }
     }
+    let mut targets = args.targets.clone();
+    if let Some(path) = &args.input_list {
+        targets.extend(read_target_list(path)?);
+    }
+    let excluded = exclusion_set(&args.exclude).await?;
     let family = if args.ipv4 {
         Some(true)
     } else if args.ipv6 {
@@ -107,7 +200,11 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
     } else {
         None
     };
-    let hosts = resolve_targets_family(&args.targets, family).await?;
+    let hosts = resolve_targets_family(&targets, family)
+        .await?
+        .into_iter()
+        .filter(|h| !excluded.iter().any(|e| e.contains(h)))
+        .collect::<Vec<_>>();
     if let Some(want_v4) = family {
         if hosts.is_empty() {
             anyhow::bail!(
@@ -170,6 +267,37 @@ mod tests {
         // On unix the soft limit caps it unless the limit is huge.
         #[cfg(unix)]
         assert!(n <= 1_000_000);
+    }
+
+    #[test]
+    fn exclusion_matches_single_addresses_and_blocks() {
+        let one = Excluded::Ip("127.0.0.1".parse().unwrap());
+        assert!(one.contains(&"127.0.0.1".parse().unwrap()));
+        assert!(!one.contains(&"127.0.0.2".parse().unwrap()));
+
+        let block = Excluded::Block {
+            base: "10.0.0.0".parse().unwrap(),
+            prefix: 8,
+        };
+        assert!(block.contains(&"10.200.3.4".parse().unwrap()));
+        assert!(!block.contains(&"11.0.0.1".parse().unwrap()));
+        // A family mismatch is never a match.
+        assert!(!block.contains(&"::1".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn target_list_skips_blanks_and_comments() {
+        let dir = std::env::temp_dir().join(format!("rmap-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("targets.txt");
+        std::fs::write(
+            &path,
+            "# scanned range\n10.0.0.0/30  # two hosts\n\n127.0.0.1\n",
+        )
+        .unwrap();
+        let targets = read_target_list(&path).unwrap();
+        assert_eq!(targets.len(), 2);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]

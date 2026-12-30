@@ -10,9 +10,23 @@ use rmap_core::{PortSpec, TargetSpec};
 #[derive(Debug, Parser)]
 #[command(name = "rmap", version, about, long_about = None)]
 pub struct Args {
-    /// Target(s): IP, CIDR or hostname. Repeatable.
-    #[arg(value_name = "TARGET", required = true)]
+    /// Target(s): IP, CIDR or hostname. Repeatable, or omitted with -iL.
+    #[arg(value_name = "TARGET", required_unless_present = "input_list")]
     pub targets: Vec<TargetSpec>,
+
+    /// Read targets from a file, one per line (blank lines and # comments
+    /// are skipped).
+    #[arg(
+        short = 'L',
+        long = "input-list",
+        value_name = "FILE",
+        visible_alias = "iL"
+    )]
+    pub input_list: Option<PathBuf>,
+
+    /// Exclude an address, CIDR block or hostname. Repeatable.
+    #[arg(long = "exclude", value_name = "TARGET")]
+    pub exclude: Vec<TargetSpec>,
 
     /// Ports to scan: 22, 80, 443, 1000-2000 or a mix.
     #[arg(
@@ -137,8 +151,16 @@ mod tests {
     }
 
     #[test]
-    fn requires_a_target() {
+    fn requires_a_target_or_an_input_list() {
         assert!(Args::try_parse_from(["rmap"]).is_err());
+        assert!(Args::try_parse_from(["rmap", "-L", "targets.txt"]).is_ok());
+        assert!(Args::try_parse_from(["rmap", "--iL", "targets.txt"]).is_ok());
+    }
+
+    #[test]
+    fn exclude_is_repeatable() {
+        let a = parse(&["127.0.0.1", "--exclude", "10.0.0.0/8", "--exclude", "::1"]);
+        assert_eq!(a.exclude.len(), 2);
     }
 
     #[test]
