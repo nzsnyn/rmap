@@ -44,11 +44,11 @@ pub struct Args {
     #[arg(long = "max-concurrency", value_name = "N", default_value_t = 512)]
     pub concurrency: usize,
 
-    /// Show closed ports too.
+    /// Show every port, including closed and filtered ones.
     #[arg(short = 'v', long = "verbose")]
     pub verbose: bool,
 
-    /// Print the reason each port got its state (implies seeing closed ports).
+    /// Print the reason each port got its state (shows every port, like -v).
     #[arg(long = "reason")]
     pub reason: bool,
 
