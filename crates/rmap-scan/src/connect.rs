@@ -52,7 +52,14 @@ impl ScanConfig {
 /// A port is `open` when a connection is accepted, `closed` when the peer
 /// refuses it, and `filtered` when nothing answers before the timeout.
 pub async fn connect_scan(config: ScanConfig) -> Vec<ScanResult> {
-    ConnectScanner::new(config).run().await
+    let limiter = Arc::new(Semaphore::new(config.concurrency));
+    ConnectScanner::new(config).run(limiter).await
+}
+
+/// Like [`connect_scan`], but probes share `limiter` with other scans, so a
+/// multi-host run never exceeds the global concurrency limit.
+pub async fn connect_scan_limited(config: ScanConfig, limiter: Arc<Semaphore>) -> Vec<ScanResult> {
+    ConnectScanner::new(config).run(limiter).await
 }
 
 /// Reusable connect scanner; [`connect_scan`] is a thin wrapper over this.
@@ -65,11 +72,10 @@ impl ConnectScanner {
         ConnectScanner { config }
     }
 
-    pub async fn run(self) -> Vec<ScanResult> {
+    pub async fn run(self, sem: Arc<Semaphore>) -> Vec<ScanResult> {
         let target = self.config.target;
         let timeout_dur = self.config.timeout;
         let show_closed = self.config.show_closed;
-        let sem = Arc::new(Semaphore::new(self.config.concurrency));
         let mut tasks: JoinSet<ScanResult> = JoinSet::new();
         let mut results = Vec::with_capacity(self.config.ports.count() as usize);
 

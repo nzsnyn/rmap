@@ -3,7 +3,7 @@
 use std::net::IpAddr;
 
 use rmap_core::{ScanResult, TargetSpec};
-use rmap_scan::{connect_scan, ScanConfig};
+use rmap_scan::{connect_scan_limited, ScanConfig};
 
 use crate::cli::Args;
 use crate::output::{to_json, write_to_file, NormalOutput, ScanOutput};
@@ -66,15 +66,17 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
     let ports = args.resolved_ports();
 
     let mut results: Vec<ScanResult> = Vec::new();
-    // Hosts scan concurrently: a hostname with both an A and an AAAA record
-    // would otherwise wait for the full scan of the first address.
+    // One limiter for the whole run: hosts scan concurrently, but the total
+    // number of in-flight probes never exceeds --max-concurrency.
+    let limiter = std::sync::Arc::new(tokio::sync::Semaphore::new(args.concurrency.max(1)));
     let mut tasks = tokio::task::JoinSet::new();
     for host in hosts {
         let config = ScanConfig::new(host, ports.clone())
             .with_timeout(args.timeout())
             .with_concurrency(args.concurrency)
             .with_closed(args.verbose || args.reason);
-        tasks.spawn(async move { connect_scan(config).await });
+        let limiter = limiter.clone();
+        tasks.spawn(async move { connect_scan_limited(config, limiter).await });
     }
     while let Some(res) = tasks.join_next().await {
         results.extend(res?);
