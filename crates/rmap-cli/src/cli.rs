@@ -23,8 +23,8 @@ pub struct Args {
     )]
     pub ports: Option<PortSpec>,
 
-    /// Scan the N most common ports (max 1000).
-    #[arg(long = "top-ports", value_name = "N")]
+    /// Scan the N most common ports (1-1000).
+    #[arg(long = "top-ports", value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
     pub top_ports: Option<u16>,
 
     /// Fast scan: the 100 most common ports.
@@ -122,6 +122,11 @@ mod tests {
     fn top_ports_flag() {
         let a = parse(&["127.0.0.1", "--top-ports", "5"]);
         assert_eq!(a.resolved_ports().count(), 5);
+    }
+
+    #[test]
+    fn top_ports_rejects_zero() {
+        assert!(Args::try_parse_from(["rmap", "127.0.0.1", "--top-ports", "0"]).is_err());
     }
 
     #[test]

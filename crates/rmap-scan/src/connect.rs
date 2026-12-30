@@ -16,7 +16,8 @@ pub struct ScanConfig {
     pub ports: PortSpec,
     pub timeout: Duration,
     pub concurrency: usize,
-    pub show_closed: bool,
+    /// Keep non-open results (closed and filtered) instead of dropping them.
+    pub keep_non_open: bool,
 }
 
 impl ScanConfig {
@@ -26,7 +27,7 @@ impl ScanConfig {
             ports,
             timeout: Duration::from_millis(1500),
             concurrency: 512,
-            show_closed: false,
+            keep_non_open: false,
         }
     }
 
@@ -41,7 +42,7 @@ impl ScanConfig {
     }
 
     pub fn with_closed(mut self, show: bool) -> Self {
-        self.show_closed = show;
+        self.keep_non_open = show;
         self
     }
 }
@@ -75,7 +76,7 @@ impl ConnectScanner {
     pub async fn run(self, sem: Arc<Semaphore>) -> Vec<ScanResult> {
         let target = self.config.target;
         let timeout_dur = self.config.timeout;
-        let show_closed = self.config.show_closed;
+        let keep = self.config.keep_non_open;
         let mut tasks: JoinSet<ScanResult> = JoinSet::new();
         let mut results = Vec::with_capacity(self.config.ports.count() as usize);
 
@@ -87,23 +88,19 @@ impl ConnectScanner {
                 probe(target, port, timeout_dur).await
             });
             if tasks.len() >= 4096 {
-                Self::drain(&mut tasks, show_closed, &mut results).await;
+                Self::drain(&mut tasks, keep, &mut results).await;
             }
         }
-        Self::drain(&mut tasks, show_closed, &mut results).await;
+        Self::drain(&mut tasks, keep, &mut results).await;
 
         results.sort_unstable_by_key(|r| r.port);
         results
     }
 
-    async fn drain(
-        tasks: &mut JoinSet<ScanResult>,
-        show_closed: bool,
-        results: &mut Vec<ScanResult>,
-    ) {
+    async fn drain(tasks: &mut JoinSet<ScanResult>, keep: bool, results: &mut Vec<ScanResult>) {
         while let Some(res) = tasks.join_next().await {
             if let Ok(r) = res {
-                if show_closed || r.state != PortState::Closed {
+                if keep || r.state != PortState::Closed {
                     results.push(r);
                 }
             }

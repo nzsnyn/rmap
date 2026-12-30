@@ -18,7 +18,8 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool, show_all: bool) 
     let mut out = String::new();
     let _ = writeln!(out, "Starting rmap {}", env!("CARGO_PKG_VERSION"));
 
-    for (ip, rows) in group_by_target(results) {
+    let groups = group_by_target(results);
+    for (ip, rows) in &groups {
         let _ = writeln!(out, "\nrmap scan report for {ip}");
         let up = rows
             .iter()
@@ -41,7 +42,7 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool, show_all: bool) 
         } else {
             let _ = writeln!(out, "{:<12} {:<12} SERVICE", "PORT", "STATE");
         }
-        for r in &rows {
+        for r in rows {
             if r.state != PortState::Open && !show_all {
                 continue;
             }
@@ -61,15 +62,15 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool, show_all: bool) 
             }
         }
         if !show_all {
-            let shown: Vec<String> = hidden_summary(&rows);
+            let shown: Vec<String> = hidden_summary(rows);
             if !shown.is_empty() {
                 let _ = writeln!(out, "Not shown: {}", shown.join(", "));
             }
         }
     }
 
-    let hosts = group_by_target(results).len();
-    let up = group_by_target(results)
+    let hosts = groups.len();
+    let up = groups
         .iter()
         .filter(|(_, rows)| {
             rows.iter()
@@ -90,19 +91,19 @@ pub fn render_normal(results: &[ScanResult], show_reason: bool, show_all: bool) 
 /// One text like `389 filtered tcp ports (no-response)` per non-open
 /// state+reason, so the default output stays short without hiding counts.
 fn hidden_summary(rows: &[&ScanResult]) -> Vec<String> {
-    let mut groups: Vec<(PortState, Reason, &str, u32)> = Vec::new();
+    let mut counts: std::collections::HashMap<(PortState, Reason, &str), u32> =
+        std::collections::HashMap::new();
     for r in rows.iter().filter(|r| r.state != PortState::Open) {
-        match groups
-            .iter_mut()
-            .find(|(s, reason, _, _)| *s == r.state && *reason == r.reason)
-        {
-            Some((_, _, _, n)) => *n += 1,
-            None => groups.push((r.state, r.reason, r.protocol.as_str(), 1)),
-        }
+        *counts
+            .entry((r.state, r.reason, r.protocol.as_str()))
+            .or_insert(0) += 1;
     }
+    let mut groups: Vec<_> = counts.into_iter().collect();
+    // Stable output: most ports first, then by name.
+    groups.sort_by(|a, b| b.1.cmp(&a.1).then(a.0 .0.as_str().cmp(b.0 .0.as_str())));
     groups
         .iter()
-        .map(|(state, reason, proto, n)| {
+        .map(|((state, reason, proto), n)| {
             format!(
                 "{n} {} {proto} port{} ({})",
                 state.as_str(),

@@ -29,13 +29,6 @@ impl PortSpec {
         PortSpec { ranges: merged }
     }
 
-    /// All ports 1-65535.
-    pub fn all() -> Self {
-        PortSpec {
-            ranges: vec![(1, 65535)],
-        }
-    }
-
     /// The N most common TCP ports, from the `nmap-services` table.
     pub fn top(n: u16) -> Self {
         let n = usize::from(n).min(crate::services::TOP_TCP_PORTS.len());
