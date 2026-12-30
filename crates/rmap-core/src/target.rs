@@ -77,9 +77,11 @@ impl TargetSpec {
                     return None;
                 }
                 let size = 1u64 << host_bits;
-                Some(match host_bits {
-                    0 | 1 => size,
-                    _ => size - 2,
+                // Only IPv4 has network/broadcast addresses; an IPv6 block
+                // yields every address, so len() must agree with hosts().
+                Some(match (base.is_ipv4(), host_bits) {
+                    (true, 0 | 1) | (false, _) => size,
+                    (true, _) => size - 2,
                 })
             }
         }
@@ -188,6 +190,18 @@ mod tests {
     fn cidr_slash_32_is_single_host() {
         let t: TargetSpec = "127.0.0.1/32".parse().unwrap();
         assert_eq!(t.hosts().count(), 1);
+    }
+
+    #[test]
+    fn ipv6_len_matches_hosts() {
+        for cidr in ["2001:db8::/126", "2001:db8::/120", "::1/128"] {
+            let t: TargetSpec = cidr.parse().unwrap();
+            assert_eq!(
+                t.len().unwrap() as usize,
+                t.hosts().count(),
+                "{cidr}: len() disagrees with hosts()"
+            );
+        }
     }
 
     #[test]
