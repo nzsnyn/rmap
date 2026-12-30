@@ -29,16 +29,22 @@ dan API library yang stabil — bukan sekadar binary.
 
 ## 2. Scope
 
-### MVP (v0.1)
-- Target parsing: IP, CIDR, rentang IP, hostname, file (`-iL`), exclude (`--exclude`)
+### MVP (v0.1) — status jujur per item
+
+Sudah ada di v0.1.1 (lihat [CHANGELOG](../CHANGELOG.md)):
+- Target parsing: IP, CIDR, hostname (semua alamat A/AAAA di-scan; `-4`/`-6` menyaring)
 - Port spec: `-p 22,80,443,1000-2000`, top-1000, `--top-ports N`, `-F`
-- Host discovery: ARP (LAN, root), ICMP echo, TCP SYN/ACK ping, UDP ping; `-sn`, `-Pn`
-- TCP connect scan (`-sT`) — jalan tanpa root
-- TCP SYN scan (`-sS`) — raw socket, Linux
-- UDP scan dasar (`-sU`)
-- Timing: `-T0..5`, `--min-rate`, `--max-rate`, timeout, retries
-- Output: normal ala nmap, `-oN`, `-oX` (XML), `-oG` (grepable), `-oJ` (JSON), `-v`, `--reason`
-- Service/version detection (`-sV`) dasar via `nmap-service-probes`
+- TCP connect scan (`-sT`) — jalan tanpa root, konkurensi dibatasi global
+- Output: normal ala nmap, `-oN` lewat `-o`, JSON (`--output-json`, berskema), `-v`, `--reason`, `-q`
+
+Belum ada (dipindah ke milestone berikutnya):
+- Rentang IP dan file target (`-iL`), exclude (`--exclude`) → v0.2
+- Host discovery: ARP (LAN, root), ICMP echo, TCP SYN/ACK ping, UDP ping; `-sn`, `-Pn` → M2
+- TCP SYN scan (`-sS`) — raw socket, Linux → M1
+- UDP scan dasar (`-sU`) → M2
+- Timing: `-T0..5`, `--min-rate`, `--max-rate`, retries → M2
+- `-oX` (XML), `-oG` (grepable) → M2
+- Service/version detection (`-sV`) dasar via `nmap-service-probes` → M3
 
 ### v0.2+
 - OS detection (`-O`) dengan `nmap-os-db`
