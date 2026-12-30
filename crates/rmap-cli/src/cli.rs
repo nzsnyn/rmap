@@ -31,9 +31,10 @@ pub struct Args {
     #[arg(short = 'F', long = "fast", conflicts_with_all = ["ports", "top_ports"])]
     pub fast: bool,
 
-    /// TCP connect scan (default and only scan type in v0.1).
-    #[arg(short = 's', long = "connect-scan")]
-    pub connect_scan: bool,
+    /// TCP connect scan (the default and only scan type in v0.1). `-sS`
+    /// (SYN) arrives in a later milestone.
+    #[arg(short = 's', long = "connect-scan", value_name = "TYPE")]
+    pub scan_type: Option<String>,
 
     /// Per-port timeout in milliseconds.
     #[arg(long = "timeout", value_name = "MS", default_value_t = 1500)]
@@ -127,5 +128,11 @@ mod tests {
     #[test]
     fn requires_a_target() {
         assert!(Args::try_parse_from(["rmap"]).is_err());
+    }
+
+    #[test]
+    fn connect_scan_flag_takes_nmap_style_type() {
+        let a = parse(&["127.0.0.1", "-sT"]);
+        assert_eq!(a.scan_type.as_deref(), Some("T"));
     }
 }

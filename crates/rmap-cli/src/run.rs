@@ -54,6 +54,12 @@ pub async fn resolve_targets(targets: &[TargetSpec]) -> anyhow::Result<Vec<IpAdd
 
 /// Run the scan described by `args` and build its output.
 pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
+    match args.scan_type.as_deref() {
+        None | Some("T") => {}
+        Some(other) => {
+            anyhow::bail!("unsupported scan type -s{other}: only -sT (connect) exists in v0.1")
+        }
+    }
     let hosts = resolve_targets(&args.targets).await?;
     let ports = args.resolved_ports();
 
