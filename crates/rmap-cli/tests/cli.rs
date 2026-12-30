@@ -90,6 +90,36 @@ const NOT_LISTENING: &[&str] = &["closed", "filtered"];
 const NOT_LISTENING: &[&str] = &["closed"];
 
 #[test]
+fn unsupported_scan_type_is_rejected() {
+    Command::cargo_bin("rmap")
+        .unwrap()
+        .args(["-sS", "127.0.0.1", "-p", "22"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unsupported scan type -sS"));
+}
+
+#[test]
+fn connect_scan_type_is_accepted() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    Command::cargo_bin("rmap")
+        .unwrap()
+        .args([
+            "-sT",
+            "127.0.0.1",
+            "-p",
+            &port.to_string(),
+            "--timeout",
+            "1000",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!("{port}/tcp")))
+        .stdout(predicate::str::contains("open"));
+}
+
+#[test]
 fn reason_shows_closed_port_without_verbose() {
     let port = closed_port();
     Command::cargo_bin("rmap")
