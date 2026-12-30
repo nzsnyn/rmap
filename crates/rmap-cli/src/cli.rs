@@ -23,7 +23,7 @@ pub struct Args {
     )]
     pub ports: Option<PortSpec>,
 
-    /// Scan the N most common ports.
+    /// Scan the N most common ports (max 1000).
     #[arg(long = "top-ports", value_name = "N")]
     pub top_ports: Option<u16>,
 
@@ -55,7 +55,8 @@ pub struct Args {
     #[arg(short = 'o', long = "output", value_name = "FILE")]
     pub normal_output: Option<PathBuf>,
 
-    /// Write JSON output to a file (stdout still gets normal output).
+    /// Write JSON output to a file (stdout still gets normal output; combine
+    /// with -q to print nothing).
     #[arg(long = "output-json", value_name = "FILE", visible_alias = "oj")]
     pub json_output: Option<PathBuf>,
 
