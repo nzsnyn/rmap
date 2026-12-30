@@ -11,12 +11,14 @@ renamed or removed.
 - `-iL`/`--input-list` reads targets from a file, and `--exclude` drops an
   address, CIDR block or hostname from the scan set.
 - `--oX`/`--output-xml` writes nmap-style XML.
-- `-sS`: half-open TCP SYN scan over a raw socket (IPv4, needs root or
-  `CAP_NET_RAW`). A SYN/ACK is `open syn-ack`, an RST is `closed reset`, and
-  silence is `filtered no-response`. Without a raw socket it falls back to
-  the connect scan with a warning.
-- New `rmap-packet` crate: IPv4/TCP header building (with checksums) and
-  reply parsing.
+- `-sS`: half-open TCP SYN scan over a raw socket (IPv4 and IPv6, needs root
+  or `CAP_NET_RAW`). A SYN/ACK is `open syn-ack`, an RST is `closed reset`,
+  and silence is `filtered no-response`. Without a raw socket it falls back
+  to the connect scan with a warning. An unanswered probe is sent twice, a
+  reply must acknowledge the probe's sequence number, and probes share the
+  run-wide `--max-concurrency` limit.
+- New `rmap-packet` crate: IPv4/IPv6 TCP header building (with checksums)
+  and reply parsing.
 
 ## [0.1.2]
 
