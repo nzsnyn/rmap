@@ -120,6 +120,37 @@ mod tests {
     }
 
     #[test]
+    fn every_variant_has_its_own_string() {
+        let states = [
+            PortState::Open,
+            PortState::Closed,
+            PortState::Filtered,
+            PortState::Unfiltered,
+            PortState::OpenFiltered,
+            PortState::ClosedFiltered,
+        ];
+        let reasons = [
+            Reason::ConnAccept,
+            Reason::ConnRefused,
+            Reason::NoResponse,
+            Reason::IcmpUnreach,
+            Reason::SynAck,
+            Reason::Reset,
+            Reason::ArpResponse,
+            Reason::LocalError,
+        ];
+        let mut state_names: Vec<&str> = states.iter().map(|s| s.as_str()).collect();
+        let mut reason_names: Vec<&str> = reasons.iter().map(|r| r.as_str()).collect();
+        state_names.sort_unstable();
+        state_names.dedup();
+        reason_names.sort_unstable();
+        reason_names.dedup();
+        assert_eq!(state_names.len(), states.len());
+        assert_eq!(reason_names.len(), reasons.len());
+        assert_eq!(Reason::ConnRefused.as_str(), "conn-refused");
+    }
+
+    #[test]
     fn serde_roundtrip() {
         let r = ScanResult::new(
             "127.0.0.1".parse().unwrap(),
