@@ -59,7 +59,7 @@ pub async fn connect_scan(config: ScanConfig) -> Vec<ScanResult> {
 
 /// Like [`connect_scan`], but probes share `limiter` with other scans, so a
 /// multi-host run never exceeds the global concurrency limit.
-pub async fn connect_scan_limited(config: ScanConfig, limiter: Arc<Semaphore>) -> Vec<ScanResult> {
+pub async fn connect_scan_shared(config: ScanConfig, limiter: Arc<Semaphore>) -> Vec<ScanResult> {
     ConnectScanner::new(config).run(limiter).await
 }
 
@@ -111,7 +111,13 @@ impl ConnectScanner {
 /// Probe one TCP port with the connect technique.
 async fn probe(target: IpAddr, port: u16, timeout_dur: Duration) -> ScanResult {
     let addr = SocketAddr::new(target, port);
-    let outcome = timeout(timeout_dur, TcpStream::connect(addr)).await;
+    let mut outcome = timeout(timeout_dur, TcpStream::connect(addr)).await;
+    if matches!(outcome, Ok(Err(ref e)) if !is_refused(e)) {
+        // A local error (out of file descriptors, unreachable network) says
+        // nothing about the port; one retry separates a blip from a real one.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        outcome = timeout(timeout_dur, TcpStream::connect(addr)).await;
+    }
     let (state, reason) = match outcome {
         Ok(Ok(_stream)) => (PortState::Open, Reason::ConnAccept),
         Ok(Err(e)) if is_refused(&e) => (PortState::Closed, Reason::ConnRefused),

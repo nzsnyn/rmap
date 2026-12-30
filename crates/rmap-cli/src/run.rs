@@ -3,7 +3,7 @@
 use std::net::IpAddr;
 
 use rmap_core::{ScanResult, TargetSpec};
-use rmap_scan::{connect_scan_limited, ScanConfig};
+use rmap_scan::{connect_scan_shared, ScanConfig};
 
 use crate::cli::Args;
 use crate::output::{to_json, write_to_file, NormalOutput, ScanOutput};
@@ -71,6 +71,27 @@ pub async fn resolve_targets_family(
     Ok(out)
 }
 
+/// `requested`, capped by the soft file-descriptor limit: every probe in
+/// flight holds one socket, and going past the limit turns real results into
+/// `local-error` rows.
+fn effective_concurrency(requested: usize) -> usize {
+    #[cfg(unix)]
+    {
+        let mut lim = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit only writes into the struct passed to it.
+        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } == 0 {
+            // Leave room for stdio, the resolver and the runtime's own files.
+            const RESERVE: usize = 16;
+            let usable = (lim.rlim_cur as usize).saturating_sub(RESERVE);
+            return requested.min(usable).max(1);
+        }
+    }
+    requested.max(1)
+}
+
 /// Run the scan described by `args` and build its output.
 pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
     match args.scan_type.as_deref() {
@@ -97,19 +118,20 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
         }
     }
     let ports = args.resolved_ports();
+    let concurrency = effective_concurrency(args.concurrency);
 
     let mut results: Vec<ScanResult> = Vec::new();
     // One limiter for the whole run: hosts scan concurrently, but the total
     // number of in-flight probes never exceeds --max-concurrency.
-    let limiter = std::sync::Arc::new(tokio::sync::Semaphore::new(args.concurrency.max(1)));
+    let limiter = std::sync::Arc::new(tokio::sync::Semaphore::new(concurrency));
     let mut tasks = tokio::task::JoinSet::new();
     for host in hosts {
         let config = ScanConfig::new(host, ports.clone())
             .with_timeout(args.timeout())
-            .with_concurrency(args.concurrency)
+            .with_concurrency(concurrency)
             .with_closed(args.verbose || args.reason);
         let limiter = limiter.clone();
-        tasks.spawn(async move { connect_scan_limited(config, limiter).await });
+        tasks.spawn(async move { connect_scan_shared(config, limiter).await });
     }
     while let Some(res) = tasks.join_next().await {
         results.extend(res?);
@@ -139,6 +161,16 @@ pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrency_is_at_least_one_and_never_above_the_request() {
+        assert_eq!(effective_concurrency(0).max(1), 1);
+        let n = effective_concurrency(1_000_000);
+        assert!(n >= 1);
+        // On unix the soft limit caps it unless the limit is huge.
+        #[cfg(unix)]
+        assert!(n <= 1_000_000);
+    }
 
     #[tokio::test]
     async fn cidr_is_expanded_and_duplicates_removed() {
