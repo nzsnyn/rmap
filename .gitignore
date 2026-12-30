@@ -1,0 +1,17 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local artifacts
+*.profraw
+/coverage/
+/fuzz/artifacts/
+/fuzz/corpus/
+data/

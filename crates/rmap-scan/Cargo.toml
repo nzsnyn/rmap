@@ -1,0 +1,16 @@
+[package]
+name = "rmap-scan"
+description = "Scanning engine for rmap: TCP connect scan with async concurrency"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+rmap-core.workspace = true
+tokio.workspace = true
+thiserror.workspace = true

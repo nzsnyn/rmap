@@ -1,0 +1,130 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clap::Parser;
+use rmap_core::{PortSpec, TargetSpec};
+
+/// rmap — a network mapper written in Rust.
+///
+/// Only scan systems you own or have explicit permission to test.
+#[derive(Debug, Parser)]
+#[command(name = "rmap", version, about, long_about = None)]
+pub struct Args {
+    /// Target(s): IP, CIDR or hostname. Repeatable.
+    #[arg(value_name = "TARGET", required = true)]
+    pub targets: Vec<TargetSpec>,
+
+    /// Ports to scan: 22, 80, 443, 1000-2000 or a mix.
+    #[arg(
+        short = 'p',
+        long = "ports",
+        value_name = "PORTS",
+        conflicts_with = "top_ports"
+    )]
+    pub ports: Option<PortSpec>,
+
+    /// Scan the N most common ports.
+    #[arg(long = "top-ports", value_name = "N")]
+    pub top_ports: Option<u16>,
+
+    /// Fast scan: the 100 most common ports.
+    #[arg(short = 'F', long = "fast", conflicts_with_all = ["ports", "top_ports"])]
+    pub fast: bool,
+
+    /// TCP connect scan (default and only scan type in v0.1).
+    #[arg(short = 's', long = "connect-scan")]
+    pub connect_scan: bool,
+
+    /// Per-port timeout in milliseconds.
+    #[arg(long = "timeout", value_name = "MS", default_value_t = 1500)]
+    pub timeout_ms: u64,
+
+    /// Maximum concurrent probes.
+    #[arg(long = "max-concurrency", value_name = "N", default_value_t = 512)]
+    pub concurrency: usize,
+
+    /// Show closed ports too.
+    #[arg(short = 'v', long = "verbose")]
+    pub verbose: bool,
+
+    /// Print the reason each port got its state.
+    #[arg(long = "reason")]
+    pub reason: bool,
+
+    /// Write normal output to a file.
+    #[arg(short = 'o', long = "output", value_name = "FILE")]
+    pub normal_output: Option<PathBuf>,
+
+    /// Write JSON output to a file (stdout still gets normal output).
+    #[arg(long = "output-json", value_name = "FILE", visible_alias = "oj")]
+    pub json_output: Option<PathBuf>,
+
+    /// Do not print normal output to stdout.
+    #[arg(short = 'q', long = "quiet")]
+    pub quiet: bool,
+}
+
+impl Args {
+    /// Ports selected by the flags, using the default top-1000 when nothing
+    /// was specified.
+    pub fn resolved_ports(&self) -> PortSpec {
+        if let Some(p) = &self.ports {
+            p.clone()
+        } else if let Some(n) = self.top_ports {
+            PortSpec::top(n)
+        } else if self.fast {
+            PortSpec::top(100)
+        } else {
+            PortSpec::top(1000)
+        }
+    }
+
+    pub fn timeout(&self) -> Duration {
+        Duration::from_millis(self.timeout_ms.max(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Args {
+        Args::try_parse_from(std::iter::once("rmap").chain(args.iter().copied())).unwrap()
+    }
+
+    #[test]
+    fn default_ports_are_top_1000() {
+        let a = parse(&["127.0.0.1"]);
+        assert_eq!(a.resolved_ports().count(), 1000);
+    }
+
+    #[test]
+    fn explicit_ports_win() {
+        let a = parse(&["127.0.0.1", "-p", "22,80"]);
+        assert_eq!(a.resolved_ports().count(), 2);
+    }
+
+    #[test]
+    fn fast_scan_uses_top_100() {
+        let a = parse(&["127.0.0.1", "-F"]);
+        assert_eq!(a.resolved_ports().count(), 100);
+    }
+
+    #[test]
+    fn top_ports_flag() {
+        let a = parse(&["127.0.0.1", "--top-ports", "5"]);
+        assert_eq!(a.resolved_ports().count(), 5);
+    }
+
+    #[test]
+    fn ports_and_top_ports_conflict() {
+        assert!(
+            Args::try_parse_from(["rmap", "127.0.0.1", "-p", "22", "--top-ports", "5"]).is_err()
+        );
+    }
+
+    #[test]
+    fn requires_a_target() {
+        assert!(Args::try_parse_from(["rmap"]).is_err());
+    }
+}

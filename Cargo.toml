@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rmap-core",
+    "crates/rmap-scan",
+    "crates/rmap-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nzsnyn/rmap"
+homepage = "https://github.com/nzsnyn/rmap"
+keywords = ["network", "scanner", "port-scan", "nmap", "security"]
+categories = ["command-line-utilities", "network-programming"]
+
+[workspace.dependencies]
+rmap-core = { path = "crates/rmap-core", version = "0.1.0" }
+rmap-scan = { path = "crates/rmap-scan", version = "0.1.0" }
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util"] }
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

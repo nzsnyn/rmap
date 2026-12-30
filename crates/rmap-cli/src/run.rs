@@ -1,0 +1,88 @@
+//! Orchestration: expand targets, scan them, render and save output.
+
+use std::net::IpAddr;
+
+use rmap_core::{ScanResult, TargetSpec};
+use rmap_scan::{connect_scan, ScanConfig};
+
+use crate::cli::Args;
+use crate::output::{to_json, write_to_file, NormalOutput, ScanOutput};
+
+/// What one scan run produced.
+#[derive(Debug)]
+pub struct ScanRun {
+    pub results: Vec<ScanResult>,
+    pub normal: String,
+    pub json: String,
+}
+
+/// Resolve a target spec into addresses. Hostnames are resolved with the
+/// system resolver; CIDR blocks are expanded (capped for safety).
+pub async fn resolve_targets(targets: &[TargetSpec]) -> anyhow::Result<Vec<IpAddr>> {
+    /// Never expand more than this many hosts from one invocation.
+    const MAX_HOSTS: u64 = 65536;
+
+    let mut out: Vec<IpAddr> = Vec::new();
+    for t in targets {
+        match t {
+            TargetSpec::Ip(ip) => out.push(*ip),
+            TargetSpec::Cidr { .. } => {
+                let n = t.len().unwrap_or(u64::MAX);
+                if n > MAX_HOSTS {
+                    anyhow::bail!(
+                        "target {t:?} expands to {n}+ hosts, more than the {MAX_HOSTS} limit; split it first"
+                    );
+                }
+                out.extend(t.hosts());
+            }
+            TargetSpec::Hostname(h) => {
+                let addrs: Vec<IpAddr> = tokio::net::lookup_host((h.as_str(), 0))
+                    .await?
+                    .map(|s| s.ip())
+                    .collect();
+                if addrs.is_empty() {
+                    anyhow::bail!("could not resolve hostname: {h}");
+                }
+                out.extend(addrs);
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
+/// Run the scan described by `args` and build its output.
+pub async fn run_scan(args: &Args) -> anyhow::Result<ScanRun> {
+    let hosts = resolve_targets(&args.targets).await?;
+    let ports = args.resolved_ports();
+
+    let mut results: Vec<ScanResult> = Vec::new();
+    for host in hosts {
+        let config = ScanConfig::new(host, ports.clone())
+            .with_timeout(args.timeout())
+            .with_concurrency(args.concurrency)
+            .with_closed(args.verbose);
+        results.extend(connect_scan(config).await);
+    }
+    results.sort_unstable_by_key(|r| (r.target, r.port));
+
+    let normal = NormalOutput {
+        show_reason: args.reason,
+    }
+    .render(&results);
+    let json = to_json(&results);
+
+    if let Some(path) = &args.normal_output {
+        write_to_file(path, &normal)?;
+    }
+    if let Some(path) = &args.json_output {
+        write_to_file(path, &json)?;
+    }
+
+    Ok(ScanRun {
+        results,
+        normal,
+        json,
+    })
+}
