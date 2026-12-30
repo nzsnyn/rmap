@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Regenerate crates/rmap-core/src/services.rs from nmap's nmap-services.
+"""Regenerate crates/rmap-core/src/services_table.rs from nmap's nmap-services.
 
 Usage: scripts/update-services.py [path-to-nmap-services]
 
 Without an argument the file is downloaded from the nmap repository. The
-table keeps the 1000 most common TCP ports, sorted by open frequency.
+table keeps the 1000 most common TCP ports, sorted by open frequency. Only the
+table is written: services.rs (lookup, extra ports, tests) is hand-written.
 """
 
 import sys
@@ -12,7 +13,7 @@ import urllib.request
 from pathlib import Path
 
 URL = "https://raw.githubusercontent.com/nmap/nmap/master/nmap-services"
-OUT = Path(__file__).resolve().parent.parent / "crates/rmap-core/src/services.rs"
+OUT = Path(__file__).resolve().parent.parent / "crates/rmap-core/src/services_table.rs"
 
 
 def main() -> None:
@@ -44,59 +45,12 @@ def main() -> None:
         if len(top) == 1000:
             break
 
-    # One port per line: this is exactly what rustfmt produces.
+    # One port per line: this is exactly what rustfmt produces. services.rs
+    # does `include!` on this file, so it must be one expression.
     rows = [f'    ({p}, "{n}"),' for p, n in top]
-    OUT.write_text(HEADER + "\n".join(rows) + FOOTER)
+    OUT.write_text("[\n" + "\n".join(rows) + "\n]\n")
     print(f"wrote {len(top)} ports to {OUT}")
 
-
-HEADER = '''//! Most common TCP ports and their service names.
-//!
-//! Data derived from `nmap-services` (port, service, open frequency), sorted
-//! by how often the port is found open. `-F`, `--top-ports` and the default
-//! scan all read this table, and so does the SERVICE column.
-//!
-//! The table is static: regenerate it with `scripts/update-services.py` when
-//! nmap's data changes (it downloads `nmap-services` and rewrites this file).
-
-/// The 1000 most common TCP ports as `(port, service)`, most common first.
-pub static TOP_TCP_PORTS: [(u16, &str); 1000] = [
-'''
-
-FOOTER = '''
-];
-
-/// Service name for a port, or `"unknown"`.
-pub fn service_name(port: u16) -> &'static str {
-    TOP_TCP_PORTS
-        .iter()
-        .find(|(p, _)| *p == port)
-        .map(|(_, name)| *name)
-        .unwrap_or("unknown")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn table_is_unique() {
-        // 80 is the port most often found open; every port appears once.
-        assert_eq!(TOP_TCP_PORTS[0].0, 80);
-        let mut ports: Vec<u16> = TOP_TCP_PORTS.iter().map(|(p, _)| *p).collect();
-        ports.sort_unstable();
-        ports.dedup();
-        assert_eq!(ports.len(), TOP_TCP_PORTS.len());
-    }
-
-    #[test]
-    fn service_lookup() {
-        assert_eq!(service_name(22), "ssh");
-        assert_eq!(service_name(3306), "mysql");
-        assert_eq!(service_name(54321), "unknown");
-    }
-}
-'''
 
 if __name__ == "__main__":
     main()

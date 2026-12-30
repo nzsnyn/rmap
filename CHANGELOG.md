@@ -20,6 +20,13 @@ renamed or removed.
 - New `rmap-packet` crate: IPv4/IPv6 TCP header building (with checksums)
   and reply parsing.
 
+### Fixed
+
+- The SERVICE column no longer mislabels development servers: 3000 was
+  `ppp` (a PPP daemon, following nmap's table) and is now `dev-http`, and
+  5173 (Vite) has a name instead of `unknown`. Names that nmap's data gets
+  wrong live in `EXTRA_PORTS`, so regenerating the table keeps them.
+
 ## [0.1.2]
 
 ### Fixed
